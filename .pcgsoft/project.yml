@@ -18,7 +18,7 @@ project:
   category: products
   status: live
   statusLabel: Live public site — controlled rollout
-  summary: "A reading and research site for people who follow artificial-intelligence work — agents, model tooling and automation — where a claim is published only after the material behind it has been reviewed, and the assistant answers from published items alone. The site is live while publication checks, model configuration and wider access are still being brought under review."
+  summary: "An AI news and analysis site that tracks what changed in AI, how credible the claims are and what is worth using, with sources behind every item. It is live, with some features still in a controlled rollout."
   parentProject: null
   relatedProjects:
     - fates
