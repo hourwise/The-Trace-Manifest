@@ -1,0 +1,40 @@
+# PCGsoft portfolio manifest — proposal data only.
+#
+# This file proposes project-owned metadata for the PCGsoft portfolio. It grants
+# nothing and publishes nothing: the canonical, human-approved record for this
+# project lives in PCGsoft's own site repository, and no field here overrides
+# it. Review it at milestones, releases and material capability or status
+# changes, never for routine commits.
+#
+# Safe YAML subset only (the site's parser rejects anchors, tags, aliases and
+# multi-line values), schema version 2, at most 24 KB, and never a hostname, IP
+# address, path, username, credential, private repository detail, task content,
+# log or dashboard URL. Drafted 2026-11-28 from this repository and the
+# canonical record; nothing here has been applied to that record.
+schemaVersion: 2
+project:
+  slug: the-trace-manifest
+  name: The Trace Manifest
+  category: products
+  status: live
+  statusLabel: Live public site — controlled rollout
+  summary: "A reading and research site for people who follow artificial-intelligence work — agents, model tooling and automation — where a claim is published only after the material behind it has been reviewed, and the assistant answers from published items alone. The site is live while publication checks, model configuration and wider access are still being brought under review."
+  parentProject: null
+  relatedProjects:
+    - fates
+    - ananke
+    - mnemosyne
+    - horae
+    - trace-capture
+  lastReviewed: 2026-11-28
+repository:
+  role: primary
+web:
+  state: live
+  urls:
+    - https://www.thetracemanifest.com
+publication:
+  eligible: false
+  notes: Requires explicit PCGsoft review.
+activity:
+  enabled: false
