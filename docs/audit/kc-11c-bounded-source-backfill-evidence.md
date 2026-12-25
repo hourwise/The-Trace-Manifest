@@ -358,7 +358,7 @@ request body.
   `31fbe93edafa8e5902e6b5cb915c2345f1be449b9263b8a586b8a1f2440a3ece`
 - Authority decision ID: `7e11c232-c1ec-4f9a-9230-36af3b845ca3`
 - Authority generation: `1`
-- Actor: `philgeran@gmail.com`
+- Actor: the publisher
 - Correlation ID: `9083f50d-7b07-4e15-aae3-849a7a7d2ba1`
 - Snapshot created: `2026-07-30 20:42:00` UTC
 - Authorised: `2026-07-30 20:42:00` UTC

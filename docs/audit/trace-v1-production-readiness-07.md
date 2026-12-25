@@ -99,7 +99,7 @@ hints), `npm test` (119 ingestion tests plus 20 downstream suites), and `build`
 with Cloudflare route verification: **all pass** on `236a2da`, `950fb42`,
 `658f68c` and `2d70328`. Browser bundle secret scan: clean.
 
-## 9. Authenticated QA (publisher `philgeran@gmail.com`, Access)
+## 9. Authenticated QA (publisher account, Access)
 
 | Area | Result |
 | --- | --- |

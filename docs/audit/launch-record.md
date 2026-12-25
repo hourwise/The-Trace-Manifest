@@ -1,7 +1,7 @@
 # Launch Record — The Trace Manifest
 
 **Launch date:** 19 July 2026  
-**Approved by:** philgeran@gmail.com (publisher)
+**Approved by:** the publisher
 
 ---
 
