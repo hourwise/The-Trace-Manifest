@@ -1,0 +1,77 @@
+---
+import AdminLayout from "../../layouts/AdminLayout.astro";
+import { sameOriginRequest } from "../../security/origin-policy";
+import { RECORD_LABELS, reviewTechnicalRecords, searchTechnicalLibrary, type TechnicalRecord } from "../../lib/server/technical-library";
+
+export const prerender = false;
+const actor = Astro.locals.operator;
+if (!actor) return new Response("Authentication required", { status: 401 });
+const env = Astro.locals.runtime.env;
+const db = env.DB as D1Database;
+const isPublisher = actor.role === "publisher";
+const state = Astro.url.searchParams.get("state") === "live" ? "live" : "review";
+const q = (Astro.url.searchParams.get("q") ?? "").trim().slice(0, 200);
+const done = Number(Astro.url.searchParams.get("done") ?? 0);
+let error = "";
+
+if (Astro.request.method === "POST") {
+  if (!isPublisher || !sameOriginRequest(Astro.request, env)) return new Response("Publisher permission and same-origin confirmation required", { status: 403 });
+  try {
+    const form = await Astro.request.formData();
+    const decision = String(form.get("decision"));
+    if (decision !== "live" && decision !== "rejected" && decision !== "withdrawn") throw new Error("Choose what to do with the records.");
+    const changed = await reviewTechnicalRecords(db, form.getAll("id").map(Number), decision,
+      { channel: "publisher", operator: actor.email, requestId: crypto.randomUUID() }, String(form.get("note") ?? "") || null);
+    return Astro.redirect(`/admin/library?state=${state}&done=${changed}`, 303);
+  } catch (cause) {
+    Astro.response.status = 422;
+    error = cause instanceof Error ? cause.message : "The records could not be updated.";
+  }
+}
+
+let records: TechnicalRecord[] = [];
+let total = 0;
+try { ({ records, total } = await searchTechnicalLibrary(db, { state, q, limit: 50 })); } catch { error ||= "The library is unavailable."; }
+---
+
+<AdminLayout title="Technical Library" description="Approve or withdraw technical records.">
+  <h1>Technical Library</h1>
+  <p class="chip-row">
+    <a class:list={["chip", { active: state === "review" }]} href="/admin/library">Waiting for you</a>
+    <a class:list={["chip", { active: state === "live" }]} href="/admin/library?state=live">On the site</a>
+  </p>
+  {error && <p role="alert"><strong>{error}</strong></p>}
+  {done > 0 && <p role="status">{done === 1 ? "1 record updated." : `${done} records updated.`}</p>}
+  <form method="get" style="display:flex;gap:0.5rem;margin:0.75rem 0;">
+    <input type="hidden" name="state" value={state} />
+    <label class="field" style="flex:1;"><input type="search" name="q" value={q} placeholder="Search" aria-label="Search records" /></label>
+    <button class="btn btn-secondary" type="submit">Search</button>
+  </form>
+  <p class="meta">{total} {total === 1 ? "record" : "records"}{total > records.length && `, showing ${records.length}`}</p>
+  {records.length > 0 && (
+    <form method="post">
+      {isPublisher && <p><label><input type="checkbox" id="all" /> Select all shown</label></p>}
+      <ul style="list-style:none;padding:0;">
+        {records.map((record) => (
+          <li style="border-top:1px solid var(--border);padding:0.6rem 0;">
+            <label style="display:flex;gap:0.6rem;align-items:flex-start;">
+              {isPublisher && <input type="checkbox" name="id" value={record.id} style="margin-top:0.3rem;" />}
+              <span><strong>{record.title}</strong><br /><span class="meta">{record.publishedAt.slice(0, 10)} · {RECORD_LABELS[record.record]} · {record.sourceName}</span><br />{record.summary}</span>
+            </label>
+            <details style="margin-left:1.6rem;"><summary class="meta">Facts and quotes</summary><ul>{record.facts.map((fact) => <li>{fact.claim}<br /><q class="meta">{fact.quote}</q></li>)}</ul></details>
+            <a class="meta" style="margin-left:1.6rem;" href={record.url} rel="noopener noreferrer">Source ↗</a>
+          </li>
+        ))}
+      </ul>
+      {isPublisher && (state === "review"
+        ? <p style="display:flex;gap:0.5rem;"><button class="btn btn-primary" name="decision" value="live">Approve selected</button><button class="btn btn-secondary" name="decision" value="rejected">Reject selected</button></p>
+        : <p style="display:flex;gap:0.5rem;"><label class="field" style="flex:1;"><input name="note" maxlength="500" placeholder="Reason for withdrawing" aria-label="Reason for withdrawing" /></label><button class="btn btn-secondary" name="decision" value="withdrawn">Withdraw selected</button></p>)}
+    </form>
+  )}
+</AdminLayout>
+<script>
+  document.getElementById("all")?.addEventListener("change", (event) => {
+    const on = (event.target as HTMLInputElement).checked;
+    document.querySelectorAll<HTMLInputElement>('input[name="id"]').forEach((box) => { box.checked = on; });
+  });
+</script>

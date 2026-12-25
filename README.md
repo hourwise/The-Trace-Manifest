@@ -1,28 +1,56 @@
 # The Trace Manifest
 
-The Trace Manifest is an evidence-governed AI intelligence platform built with Astro, Cloudflare Pages/Workers, and D1.
+Live at **https://thetracemanifest.com**
 
-Repository state on 14 July 2026: the stabilisation and security controls are implemented in source, but production rollout is not complete. Public Ask TRACE is disabled by default. The new D1 migration, Cloudflare Access policy, secrets, reviewed pricing, deployment bindings, and the full CI suite must all be verified before enabling it.
+<!-- pcgsoft:overview:start -->
+The Trace Manifest is an AI news and reference site for people who run AI
+themselves. It tracks what changed, how credible the claims are and what is
+worth using, with the sources attached to every item.
 
-## Implemented in this repository
+What is live today:
 
-- Server-rendered public routes backed by explicit D1 publication queries.
-- Reviewed publication gates for stories, briefings, models, providers, benchmarks, and benchmark runs.
-- Grounded Ask TRACE retrieval from eligible published claims and feed items only.
-- A single server-side model gateway with one provider attempt, strict output/citation validation, deterministic confidence, and safe non-answers.
-- Durable D1 request ownership, idempotency, visitor quota, concurrency lease, budget reservation, usage ledger, and circuit-breaker state.
-- Cloudflare Access JWT verification, server-side reader/publisher roles, a first-party admin proxy, HMAC-signed internal requests, replay protection, and audit records.
-- Truthful ingestion outcomes for supported, failed, rejected, and unsupported connectors.
-- CI definitions, migration validation, secret/boundary scanning, and regression tests.
+- **Stories and briefings** — collected automatically, assessed by local AI
+  models, and published only after a person approves them. Each story carries one
+  evidence status, from vendor reported to confirmed.
+- **Corrections** — changes to published claims are recorded in a public ledger.
+- **Technical library** — a searchable list of software releases, security
+  advisories, documentation changes, engineering posts, models and papers. Every
+  fact is a word-for-word quote from its source. Records from official sources
+  are added automatically; everything else waits for approval.
+- **Ask TRACE** — answers questions from the site's own published evidence and
+  library, cites what it used, and says so when it does not know.
+- **Models, hardware, engines and benchmarks** — catalogue pages and guidance for
+  choosing what to run on your own machine, with independent tests kept apart
+  from vendor claims.
+- **For software and AI agents** — RSS feeds, a JSON story feed, a JSON library
+  search and an `llms.txt` guide.
 
-## Not yet complete
+Built with Astro, TypeScript, Cloudflare Pages and Workers, and D1.
+<!-- pcgsoft:overview:end -->
 
-- Applying `db/migration-stabilisation-security.sql` to each environment.
-- Configuring and testing the Cloudflare Access application and role allowlists.
-- Reviewing current provider model availability, prices, terms, and data handling.
-- Publishing reviewed catalogue records; extracted/seeded records default to `draft` and therefore do not appear publicly.
-- Running the clean install, typecheck, tests, production dependency audit, build, and deployment smoke tests on a fully working Node environment.
-- Adding Turnstile/WAF rules and external alert delivery where required by the launch policy.
+<!-- pcgsoft:status-notes:start -->
+**Status: live and in active development.** The public site, technical library
+and Ask TRACE are open to everyone; Ask TRACE has a daily question limit. New
+material is collected every night, and an editor decides which stories appear.
+
+**Not built yet, and not to be described as available:**
+
+- buying and setup guides drafted from library records;
+- engine version numbers filled in automatically from release records.
+<!-- pcgsoft:status-notes:end -->
+
+## How it works
+
+1. **Collect.** `local/acquisition` reads news feeds and technical sources each
+   night on the operator's own machine.
+2. **Assess.** Local models summarise items, extract claims and check that each
+   quote appears in the source.
+3. **Review.** Stories, papers, models and independent posts go to the admin desk
+   for a decision.
+4. **Publish.** The site serves approved stories and library records from D1.
+
+Admin pages sit behind Cloudflare Access with separate reader and publisher
+roles. Imports are signed and protected against replay, and changes are audited.
 
 ## Local setup
 
@@ -32,41 +60,26 @@ npm run typecheck
 npm test
 npm run test:migrations
 npm run test:security
-npm run audit:production
 npm run build
 ```
 
-Copy `.dev.vars.example` to `.dev.vars` and replace every placeholder. Public, editorial, and scheduled AI remain independently off unless their canonical feature switches are set to `true` intentionally.
+Copy `.dev.vars.example` to `.dev.vars` and replace every placeholder. Never
+commit real values.
 
-Migration order for a new database:
-
-```text
-db/schema.sql
-db/migration-5e-publication.sql
-db/migration-stabilisation-security.sql
-```
-
-Do not reapply `ALTER TABLE` migrations blindly. Record applied migrations per environment and take a D1 backup before production changes.
+Database files live in `db/`: start with `db/schema.sql`, then apply the
+migrations. Record which ones each environment has, never reapply an
+`ALTER TABLE` migration blindly, and take a D1 backup before any production
+change.
 
 ## Documentation
 
 - [Deployment](DEPLOYMENT.md)
 - [Security](SECURITY.md)
 - [Testing](TESTING.md)
+- [Technical library design](docs/KNOWLEDGE-INTAKE-DESIGN.md)
+- [Local collection](local/acquisition/README.md)
 - [Operational runbook](docs/operations/runbook.md)
 - [Environment variables](docs/configuration/environment-variables.md)
 - [Threat model](docs/security/threat-model.md)
-- [Stabilisation matrix](docs/audit/stabilisation-matrix.md)
-- [Roadmap](ROADMAP.md)
 - [Architecture decisions](docs/adr/README.md)
-- [Revised launch scope](<docs/The Trace Manifest — Revised Launch.md>)
-- [Evidence-linked knowledge base build plan](docs/the_trace_manifest_evidence_linked_knowledge_base_build_plan.md)
-- [TRACE Desk and discovery-feed migration](db/migration-0015-editorial-desk.sql)
-
-Canonical public origin: `https://thetracemanifest.com`. The `.uk` domain is a redirect-only domain and is not an API origin.
-
-## Next governed launch increments
-
-- Apply and verify the TRACE Desk migration before using `/admin/desk`; it records private manual candidates but does not fetch, research, or publish them.
-- Apply the launch discovery-source registry from the same migration, then check source health before relying on any feed. Discovery and analysis sources remain subject to source admission and human review.
-- Implement ADR 0016–0018 in bounded steps: controlled Ask research and knowledge promotion, Knowledge Builder with expiry and public evidence pages, then multilingual provenance and bilingual publication. The rules in each ADR are mandatory implementation constraints, not optional product notes.
+- [Roadmap](ROADMAP.md)

@@ -10,12 +10,14 @@ import type {
   TraceAnswerDraft, TraceEditorialDraft, TracePredictionCandidate,
   TraceModelId, TraceAIConfig, ProviderGeneration, ProviderTokenUsage,
 } from "../provider";
+import { checkDraft, DRAFTING_RULES, type DraftKind } from "../../lib/server/draft-rules";
 
 // ============================================================
 // DeepSeek API configuration
 // ============================================================
 
 const DEEPSEEK_BASE_URL = "https://api.deepseek.com/v1";
+const OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1";
 
 // Model name mapping — never use deprecated aliases
 const MODEL_NAMES: Record<TraceModelId, string> = {
@@ -98,14 +100,38 @@ export class DeepSeekProvider implements TraceModelProvider {
     const model = MODEL_NAMES[input.model ?? this.config.editorialModel];
     const systemPrompt = buildEditorialSystemPrompt();
     const userPrompt = buildEditorialUserPrompt(input);
-
-    const response = await this.callAPI(model, systemPrompt, userPrompt, {
+    const kind = editorialDraftKind(input);
+    const params = {
       max_tokens: input.maxOutputTokens,
       temperature: 0.5,
       response_format: { type: "json_object" },
-    });
+    };
 
-    return { output: this.parseEditorialResponse(response.data), usage: parseUsage(response.data), providerStatus: response.status };
+    const response = await this.callAPI(model, systemPrompt, userPrompt, params);
+    let draft = this.parseEditorialResponse(response.data);
+    let usage = parseUsage(response.data);
+    let providerStatus = response.status;
+    let problems = checkDraft({ title: draft.headline ?? "", summary: draft.summary, kind });
+
+    if (problems.length > 0) {
+      const retryPrompt = `${userPrompt}\n\nYour previous draft failed these drafting checks:\n${problems.map((problem) => `- ${problem}`).join("\n")}\nReturn corrected JSON matching the same contract.`;
+      try {
+        const retry = await this.callAPI(model, systemPrompt, retryPrompt, params);
+        const retryDraft = this.parseEditorialResponse(retry.data);
+        draft = retryDraft;
+        usage = addUsage(usage, parseUsage(retry.data));
+        providerStatus = retry.status;
+        problems = checkDraft({ title: draft.headline ?? "", summary: draft.summary, kind });
+      } catch {
+        // Keep the first draft: a failed retry must never drop the draft.
+      }
+    }
+
+    return {
+      output: recordDraftProblems(draft, problems),
+      usage,
+      providerStatus,
+    };
   }
 
   // ============================================================
@@ -132,8 +158,11 @@ export class DeepSeekProvider implements TraceModelProvider {
 
   async healthCheck(): Promise<ProviderHealth> {
     try {
-      // Check balance via user endpoint (server-side only)
-      const balanceResponse = await fetch(`${DEEPSEEK_BASE_URL}/user/balance`, {
+      // Check balance/auth via provider endpoint (server-side only)
+      const healthUrl = this.config.useOpenRouter
+        ? `${OPENROUTER_BASE_URL}/auth/key`
+        : `${DEEPSEEK_BASE_URL}/user/balance`;
+      const balanceResponse = await fetch(healthUrl, {
         headers: {
           "Authorization": `Bearer ${this.apiKey}`,
           "Content-Type": "application/json",
@@ -146,8 +175,14 @@ export class DeepSeekProvider implements TraceModelProvider {
 
       if (available) {
         const data = await balanceResponse.json() as any;
-        // DeepSeek balance API returns { balance: number } or similar
-        balance = data.balance ?? data.total_balance ?? data.available;
+        if (this.config.useOpenRouter) {
+          const limit = typeof data?.data?.limit === "number" ? data.data.limit : undefined;
+          const usage = typeof data?.data?.usage === "number" ? data.data.usage : 0;
+          balance = limit !== undefined ? Math.max(0, limit - usage) : undefined;
+        } else {
+          // DeepSeek balance API returns { balance: number } or similar
+          balance = data.balance ?? data.total_balance ?? data.available;
+        }
       }
 
       return {
@@ -186,28 +221,36 @@ export class DeepSeekProvider implements TraceModelProvider {
       response_format?: { type: string };
     },
   ): Promise<{ data: any; status: number }> {
+    const useOpenRouter = this.config.useOpenRouter === true;
+    const baseUrl = useOpenRouter ? OPENROUTER_BASE_URL : DEEPSEEK_BASE_URL;
+    const effectiveModel = useOpenRouter ? (this.config.openrouterModel || "qwen/qwen3.7-flash") : model;
     const body = JSON.stringify({
-      model,
+      model: effectiveModel,
       messages: [
         { role: "system", content: systemPrompt },
         { role: "user", content: userPrompt },
       ],
       max_tokens: params.max_tokens,
       temperature: params.temperature,
-      // V4 defaults to thinking mode. Bounded JSON tasks need predictable
-      // latency and do not consume or expose reasoning_content.
-      thinking: { type: "disabled" },
+      // DeepSeek V4 defaults to thinking mode; disable for bounded JSON tasks.
+      ...(useOpenRouter ? {} : { thinking: { type: "disabled" } }),
       ...(params.response_format ? { response_format: params.response_format } : {}),
     });
 
+    const headers: Record<string, string> = {
+      "Authorization": `Bearer ${this.apiKey}`,
+      "Content-Type": "application/json",
+    };
+    if (useOpenRouter) {
+      headers["HTTP-Referer"] = "https://thetracemanifest.com";
+      headers["X-Title"] = "The Trace Manifest";
+    }
+
     let response: Response;
     try {
-      response = await fetch(`${DEEPSEEK_BASE_URL}/chat/completions`, {
+      response = await fetch(`${baseUrl}/chat/completions`, {
         method: "POST",
-        headers: {
-          "Authorization": `Bearer ${this.apiKey}`,
-          "Content-Type": "application/json",
-        },
+        headers,
         body,
         signal: AbortSignal.timeout(this.config.requestTimeoutMs),
       });
@@ -449,6 +492,52 @@ function parseUsage(data: any): ProviderTokenUsage {
   };
 }
 
+function addNullableUsage(left: number | null, right: number | null): number | null {
+  if (left === null && right === null) return null;
+  return (left ?? 0) + (right ?? 0);
+}
+
+function addUsage(left: ProviderTokenUsage, right: ProviderTokenUsage): ProviderTokenUsage {
+  return {
+    inputTokens: addNullableUsage(left.inputTokens, right.inputTokens),
+    outputTokens: addNullableUsage(left.outputTokens, right.outputTokens),
+    cachedTokens: addNullableUsage(left.cachedTokens, right.cachedTokens),
+  };
+}
+
+function editorialDraftKind(input: TraceEditorialInput): DraftKind {
+  const sourceKinds = input.sourceMaterial
+    .map((item) => `${item.sourceClassification ?? ""} ${String(item.sourceKind ?? "")}`)
+    .join(" ");
+  if (/\b(?:paper|preprint|arxiv|journal|research\s+paper)\b/i.test(input.instruction)
+    || /\b(?:paper|preprint)\b/i.test(sourceKinds)) {
+    return "paper";
+  }
+  return "news";
+}
+
+function recordDraftProblems(draft: TraceEditorialDraft, problems: string[]): TraceEditorialDraft {
+  if (problems.length === 0) return draft;
+  const caveats = [...(Array.isArray(draft.caveats) ? draft.caveats : [])];
+  const existing = new Set(caveats);
+  for (const problem of problems) {
+    const note = `Draft check: ${problem}`.slice(0, 1_000);
+    if (existing.has(note)) continue;
+    existing.add(note);
+    if (caveats.length < 10) {
+      caveats.push(note);
+    } else {
+      const checkIndex = caveats.findIndex((caveat) => caveat.startsWith("Draft check:"));
+      if (checkIndex >= 0) {
+        caveats[checkIndex] = `${caveats[checkIndex]} ${problem}`.slice(0, 1_000);
+      } else {
+        caveats[caveats.length - 1] = `${caveats[caveats.length - 1]} ${note}`.slice(0, 1_000);
+      }
+    }
+  }
+  return { ...draft, caveats };
+}
+
 // ============================================================
 // Prompt builders
 // ============================================================
@@ -521,6 +610,7 @@ Respond with JSON:
 function buildEditorialSystemPrompt(): string {
   return `You are TRACE — Traceable Research, Analysis, Context and Evidence.
 You draft editorial content based on supplied source material.
+${DRAFTING_RULES}
 Distinguish neutral summary from analysis.
 Cite source IDs for factual statements.
 Label uncertainty explicitly.

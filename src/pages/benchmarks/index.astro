@@ -4,29 +4,231 @@ import BenchmarkHealthBadge from "../../components/BenchmarkHealthBadge.astro";
 import { getPublishedBenchmarks, getTraceModelScores } from "../../lib/server/catalog-data";
 
 export const prerender = false;
+
+interface CommunityBenchmarkRow {
+  id: string;
+  hardware_slug: string | null;
+  gpu_label: string;
+  gpu_count: number;
+  vram_gib: number;
+  system_ram_gib: number | null;
+  ram_spec: string | null;
+  cpu_label: string | null;
+  os_family: string;
+  engine_slug: string;
+  engine_version: string | null;
+  model_name: string;
+  quant_format: string | null;
+  context_tokens: number;
+  kv_quant: string | null;
+  prefill_tps: number;
+  decode_tps: number;
+  vram_used_gib: number | null;
+  ram_used_gib: number | null;
+  launch_flags: string | null;
+  submission_mode: string;
+  verification_status: string;
+  sanity_notes: string | null;
+  submitter_handle: string | null;
+  submitted_at: string;
+}
+
 let benchmarks: Awaited<ReturnType<typeof getPublishedBenchmarks>> = [];
 let traceScores: Awaited<ReturnType<typeof getTraceModelScores>> = [];
 let unavailable = false;
+let communityRows: CommunityBenchmarkRow[] = [];
+let communityUnavailable = false;
+
 try {
   const db = Astro.locals.runtime.env.DB;
   [benchmarks, traceScores] = await Promise.all([
     getPublishedBenchmarks(db),
     getTraceModelScores(db),
   ]);
+  try {
+    communityRows = (await db.prepare(
+      `SELECT id, hardware_slug, gpu_label, gpu_count, vram_gib, system_ram_gib, ram_spec, cpu_label,
+              os_family, engine_slug, engine_version, model_name, quant_format, context_tokens, kv_quant,
+              prefill_tps, decode_tps, vram_used_gib, ram_used_gib, launch_flags, submission_mode,
+              verification_status, sanity_notes, submitter_handle, submitted_at
+       FROM community_benchmarks
+       WHERE verification_status = 'auto_verified'
+       ORDER BY submitted_at DESC
+       LIMIT 250`,
+    ).all<CommunityBenchmarkRow>()).results;
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    if (!/no such table/i.test(message)) communityUnavailable = true;
+  }
 } catch { unavailable = true; }
 
-const scored = traceScores.filter(s => s.aggregateScore !== null);
-const unscored = traceScores.filter(s => s.aggregateScore === null);
+const scored = traceScores.filter((s) => s.aggregateScore !== null);
+const unscored = traceScores.filter((s) => s.aggregateScore === null);
+const gpuOptions = [...new Set(communityRows.map((row) => row.gpu_label).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+const engineOptions = [...new Set(communityRows.map((row) => row.engine_slug).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+const modelOptions = [...new Set(communityRows.map((row) => row.model_name).filter(Boolean))].sort((a, b) => a.localeCompare(b));
 ---
 
-<BaseLayout title="Benchmark Registry" description="Reviewed benchmark records and TRACE aggregate model scores.">
-  <div class="wrap" style="max-width:52rem;">
-    <h1 class="display h1">Benchmark Registry</h1>
-    <p class="lead">Live TRACE scores aggregate independent and vendor-reported benchmark results. <a href="/methodology">Methodology &rarr;</a></p>
-    {unavailable ? <div class="card" style="margin-top:2rem;"><p class="meta">Benchmark data is temporarily unavailable.</p></div> : <>
-      <!-- TRACE Model Scores card -->
+<BaseLayout title="Community Benchmarks — The Trace Manifest" description="Independent, physics-checked community local-AI benchmark runs with downloadable tuning profiles, plus the TRACE benchmark registry." currentNav="Benchmarks">
+  <div class="wrap" style="max-width:64rem;">
+    <p class="kicker kicker-accent" style="margin-top:0.5rem;">Community Benchmarks Hub</p>
+    <h1 class="display h1" style="margin-top:0.4rem;">Local AI Benchmarks, Verified by Physics</h1>
+    <p class="lead" style="margin-top:0.65rem;">
+      Real tokens-per-second runs submitted by the community. Every row passes strict input validation and a deterministic
+      physics gate against known GPU memory bandwidth before it is auto-verified. Filter by rig, engine, model, or submission mode,
+      then download a ready-to-run tuning profile.
+    </p>
+    <div style="display:flex;gap:0.65rem;flex-wrap:wrap;margin-top:1.1rem;align-items:center;">
+      <a class="btn btn-primary" href="/benchmarks/submit">Run <code>trace-bench.py</code> &amp; Submit Your Rig &rarr;</a>
+      <a class="btn btn-secondary" href="/hardware">Open Hardware Rig Builder</a>
+      <a class="meta" href="/scripts/trace-bench.py">Download trace-bench.py (MIT)</a>
+    </div>
+
+    <!-- Bare Metal Brawl callout -->
+    <section class="card" id="bmb" style="margin-top:1.5rem;padding:1.15rem;border-left:3px solid var(--accent);">
+      <div style="display:flex;justify-content:space-between;align-items:baseline;gap:0.75rem;flex-wrap:wrap;">
+        <h2 class="h3" style="margin:0;">Bare Metal Brawl (BMB) — Standardized Local Quality &amp; Agentic Benchmarks</h2>
+        <a href="/models" class="meta" style="font-weight:600;">Bare Metal Brawl (BMB) leaderboard &rarr;</a>
+      </div>
+      <p class="meta" style="margin-top:0.45rem;font-size:0.88rem;line-height:1.6;">
+        Token-throughput runs on this page measure <strong>speed</strong>. For standardized local <strong>quality and agentic</strong>
+        evaluation, pair your rig with <strong>Bare Metal Brawl (BMB)</strong>, which tracks reproducible task-quality results on the
+        same bare-metal hardware. Use <code>trace-bench.py</code> here for latency/throughput and BMB for task quality.
+      </p>
+    </section>
+
+    <!-- Filterable community table -->
+    <section class="card" style="margin-top:1.5rem;padding:1.15rem;">
+      <div style="display:flex;justify-content:space-between;align-items:baseline;gap:0.75rem;flex-wrap:wrap;">
+        <div>
+          <h2 class="h3" style="margin:0;">Auto-Verified Community Runs</h2>
+          <p class="meta" style="margin-top:0.25rem;font-size:0.82rem;">Only <code>auto_verified</code> submissions appear publicly. Flagged rows wait for human review.</p>
+        </div>
+        <span class="meta" id="bench-count">{communityRows.length} run{communityRows.length === 1 ? "" : "s"}</span>
+      </div>
+
+      {communityRows.length === 0 ? (
+        <div style="margin-top:1rem;padding:1rem;background:var(--surface-2);border-radius:var(--radius);">
+          <p class="meta">
+            {communityUnavailable
+              ? "Community benchmark data is temporarily unavailable."
+              : "No auto-verified community runs yet. Be the first: run trace-bench.py against your local endpoint and submit your rig."}
+          </p>
+          <p style="margin-top:0.65rem;"><a class="btn btn-primary btn-sm" href="/benchmarks/submit">Submit a benchmark &rarr;</a></p>
+        </div>
+      ) : (
+        <>
+          <form id="bench-filters" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:0.65rem;margin-top:1rem;align-items:end;">
+            <div>
+              <label for="filter-gpu" class="meta" style="display:block;font-weight:600;margin-bottom:0.25rem;">GPU</label>
+              <select id="filter-gpu" style="width:100%;padding:0.45rem;border-radius:var(--radius);border:1px solid var(--border);background:var(--surface-2);color:var(--text);">
+                <option value="">All GPUs</option>
+                {gpuOptions.map((gpu) => <option value={gpu}>{gpu}</option>)}
+              </select>
+            </div>
+            <div>
+              <label for="filter-engine" class="meta" style="display:block;font-weight:600;margin-bottom:0.25rem;">Engine</label>
+              <select id="filter-engine" style="width:100%;padding:0.45rem;border-radius:var(--radius);border:1px solid var(--border);background:var(--surface-2);color:var(--text);">
+                <option value="">All Engines</option>
+                {engineOptions.map((engine) => <option value={engine}>{engine}</option>)}
+              </select>
+            </div>
+            <div>
+              <label for="filter-model" class="meta" style="display:block;font-weight:600;margin-bottom:0.25rem;">Model</label>
+              <select id="filter-model" style="width:100%;padding:0.45rem;border-radius:var(--radius);border:1px solid var(--border);background:var(--surface-2);color:var(--text);">
+                <option value="">All Models</option>
+                {modelOptions.map((model) => <option value={model}>{model}</option>)}
+              </select>
+            </div>
+            <div>
+              <label for="filter-mode" class="meta" style="display:block;font-weight:600;margin-bottom:0.25rem;">Submission Mode</label>
+              <select id="filter-mode" style="width:100%;padding:0.45rem;border-radius:var(--radius);border:1px solid var(--border);background:var(--surface-2);color:var(--text);">
+                <option value="">All Modes</option>
+                <option value="cli_verified">CLI Verified</option>
+                <option value="self_reported">Self-Reported</option>
+              </select>
+            </div>
+            <div style="display:flex;gap:0.5rem;align-items:center;">
+              <button type="button" id="filter-reset" class="btn btn-secondary btn-sm">Reset</button>
+            </div>
+          </form>
+
+          <div class="table-wrap" style="overflow-x:auto;margin-top:1rem;">
+            <table class="data" id="community-table" style="width:100%;border-collapse:collapse;font-size:0.84rem;">
+              <thead>
+                <tr>
+                  <th>GPU</th>
+                  <th>Engine</th>
+                  <th>Model</th>
+                  <th>Context</th>
+                  <th>Prefill</th>
+                  <th>Decode</th>
+                  <th>RAM</th>
+                  <th>Mode</th>
+                  <th>Submitted</th>
+                  <th></th>
+                </tr>
+              </thead>
+              <tbody>
+                {communityRows.map((row) => (
+                  <tr
+                    data-benchmark-row
+                    data-id={row.id}
+                    data-gpu-label={row.gpu_label}
+                    data-engine={row.engine_slug}
+                    data-engine-version={row.engine_version ?? ""}
+                    data-model={row.model_name}
+                    data-quant={row.quant_format ?? ""}
+                    data-context={String(row.context_tokens)}
+                    data-kv={row.kv_quant ?? ""}
+                    data-prefill={String(row.prefill_tps)}
+                    data-decode={String(row.decode_tps)}
+                    data-ram={row.system_ram_gib !== null ? String(row.system_ram_gib) : ""}
+                    data-flags={row.launch_flags ?? ""}
+                    data-mode={row.submission_mode}
+                  >
+                    <td>
+                      <strong>{row.gpu_label}</strong>
+                      {row.gpu_count > 1 ? <span class="meta"> ×{row.gpu_count}</span> : null}
+                      <br /><span class="meta">{row.vram_gib} GiB VRAM{row.ram_spec ? ` · ${row.ram_spec}` : ""}</span>
+                    </td>
+                    <td>
+                      <code>{row.engine_slug}</code>
+                      {row.engine_version ? <><br /><span class="meta">{row.engine_version}</span></> : null}
+                    </td>
+                    <td>
+                      <strong>{row.model_name}</strong>
+                      {row.quant_format ? <><br /><span class="meta">{row.quant_format}</span></> : null}
+                      {row.launch_flags ? <><br /><span class="meta" title={row.launch_flags}>{row.launch_flags.slice(0, 42)}{row.launch_flags.length > 42 ? "…" : ""}</span></> : null}
+                    </td>
+                    <td>{row.context_tokens.toLocaleString()} tok{row.kv_quant ? <><br /><span class="meta">KV {row.kv_quant}</span></> : null}</td>
+                    <td class="mono">{Number(row.prefill_tps).toFixed(1)} tok/s</td>
+                    <td class="mono" style="font-weight:700;">{Number(row.decode_tps).toFixed(1)} tok/s</td>
+                    <td>{row.system_ram_gib !== null ? `${row.system_ram_gib} GiB` : "—"}{row.ram_used_gib !== null ? <><br /><span class="meta">{Number(row.ram_used_gib).toFixed(1)} GiB used</span></> : null}</td>
+                    <td>
+                      <span class="badge" style={row.submission_mode === "cli_verified" ? "background:rgba(20,184,166,0.16);color:#2dd4bf;border-color:rgba(20,184,166,0.35);" : "background:rgba(245,158,11,0.16);color:#fbbf24;border-color:rgba(245,158,11,0.35);"}>
+                        {row.submission_mode === "cli_verified" ? "CLI Verified" : "Self-Reported"}
+                      </span>
+                      {row.sanity_notes ? <><br /><span class="meta" title={row.sanity_notes}>physics ✓</span></> : null}
+                    </td>
+                    <td class="meta">{row.submitted_at ? row.submitted_at.slice(0, 10) : "—"}</td>
+                    <td>
+                      <button type="button" class="btn btn-secondary btn-sm" data-tuning-download>Download Tuning Config ↓</button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <p class="meta" id="filter-empty" style="margin-top:0.75rem;display:none;">No runs match those filters.</p>
+        </>
+      )}
+    </section>
+
+    <!-- Legacy benchmark registry retained below the community hub -->
+    {unavailable ? <div class="card" style="margin-top:2rem;"><p class="meta">Benchmark registry data is temporarily unavailable.</p></div> : <>
       {scored.length > 0 && (
-        <section class="card" style="margin-top:2rem;">
+        <section class="card" style="margin-top:2rem;padding:1.15rem;">
           <h2 style="font-size:1.15rem;margin-bottom:0.75rem;">TRACE Aggregate Model Scores</h2>
           <p class="meta" style="margin-bottom:1rem;">Weighted average across all published benchmarks. Independent runs 3× weight; vendor runs 1×. Click a score to see source data.</p>
           <div class="table-wrap"><table class="data"><thead><tr><th>Model</th><th>Provider</th><th>TRACE Score</th><th>Benchmarks</th><th>Independent</th><th>Vendor</th><th>Last run</th></tr></thead><tbody>
@@ -45,13 +247,12 @@ const unscored = traceScores.filter(s => s.aggregateScore === null);
           {unscored.length > 0 && (
             <details style="margin-top:1rem;">
               <summary class="meta" style="cursor:pointer;">{unscored.length} model{unscored.length !== 1 ? "s" : ""} with insufficient data (fewer than 2 distinct benchmarks)</summary>
-              <p class="meta" style="margin-top:0.5rem;">{unscored.map(s => s.modelName).join(", ")}</p>
+              <p class="meta" style="margin-top:0.5rem;">{unscored.map((s) => s.modelName).join(", ")}</p>
             </details>
           )}
         </section>
       )}
 
-      <!-- Benchmark registry table -->
       {benchmarks.length === 0 ? <div class="card" style="margin-top:2rem;"><p class="meta">No benchmark records have completed editorial review and publication yet.</p></div> :
       <section style="margin-top:2rem;">
         <h2>Benchmark Sources</h2>
@@ -66,3 +267,132 @@ const unscored = traceScores.filter(s => s.aggregateScore === null);
     </>}
   </div>
 </BaseLayout>
+
+<script>
+  const filterIds = ["filter-gpu", "filter-engine", "filter-model", "filter-mode"];
+  const rows = Array.from(document.querySelectorAll<HTMLTableRowElement>("tr[data-benchmark-row]"));
+  const countEl = document.getElementById("bench-count");
+  const emptyEl = document.getElementById("filter-empty");
+
+  function applyFilters() {
+    const gpu = (document.getElementById("filter-gpu") as HTMLSelectElement | null)?.value ?? "";
+    const engine = (document.getElementById("filter-engine") as HTMLSelectElement | null)?.value ?? "";
+    const model = (document.getElementById("filter-model") as HTMLSelectElement | null)?.value ?? "";
+    const mode = (document.getElementById("filter-mode") as HTMLSelectElement | null)?.value ?? "";
+    let visible = 0;
+    for (const row of rows) {
+      const show = (!gpu || row.dataset.gpuLabel === gpu)
+        && (!engine || row.dataset.engine === engine)
+        && (!model || row.dataset.model === model)
+        && (!mode || row.dataset.mode === mode);
+      row.style.display = show ? "" : "none";
+      if (show) visible += 1;
+    }
+    if (countEl) countEl.textContent = `${visible} run${visible === 1 ? "" : "s"}`;
+    if (emptyEl) emptyEl.style.display = visible === 0 ? "block" : "none";
+  }
+
+  for (const id of filterIds) {
+    document.getElementById(id)?.addEventListener("change", applyFilters);
+  }
+  document.getElementById("filter-reset")?.addEventListener("click", () => {
+    for (const id of filterIds) {
+      const select = document.getElementById(id) as HTMLSelectElement | null;
+      if (select) select.value = "";
+    }
+    applyFilters();
+  });
+
+  function safeFilePart(value: string) {
+    return value.trim().replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "") || "model";
+  }
+
+  function buildTuningScript(row: HTMLTableRowElement) {
+    const d = row.dataset;
+    const engine = (d.engine || "llama-cpp").toLowerCase();
+    const model = d.model || "local-model";
+    const quant = d.quant || "";
+    const context = d.context || "16384";
+    const kv = d.kv || "q8_0";
+    const flags = (d.flags || "").trim();
+    const modelSlug = safeFilePart(model.toLowerCase());
+    const modelPath = `./models/${modelSlug}/${modelSlug}.gguf`;
+    const hasModel = /(?:^|\s)(?:-m|--model)(?:\s|=)/.test(flags);
+    const hasCtx = /(?:^|\s)(?:-c|--ctx-size|--context-length|--max-model-len)(?:\s|=)/.test(flags);
+    const hasKv = /--cache-type-k/.test(flags);
+    const hasPort = /(?:^|\s)--port(?:\s|=)/.test(flags);
+
+    let command = "";
+    if (engine === "vllm" || engine === "vllm-radiance") {
+      command = `exec vllm serve "$MODEL_PATH" --max-model-len "$CTX" ${flags}`.trim();
+    } else if (engine === "sglang") {
+      command = `exec python3 -m sglang.launch_server --model-path "$MODEL_PATH" --context-length "$CTX" ${flags}`.trim();
+    } else if (engine === "mlx" || engine === "mlx-lm") {
+      command = `exec mlx_lm.server --model "$MODEL_PATH" ${hasCtx ? "" : "--max-tokens \"$CTX\" "}${flags}`.trim();
+    } else {
+      const binaries: Record<string, string> = {
+        "llama-cpp": "llama-server",
+        "ik-llama-cpp": "llama-server",
+        "strata": "strata",
+        "project-maya": "project-maya",
+        "maya-l": "project-maya",
+        "radiance": "radiance",
+        "basalt": "basalt",
+        "basalt-ada": "basalt",
+        "lapilli": "lapilli",
+        "ninfer": "ninfer",
+        "brilliance": "brilliance",
+      };
+      const binary = binaries[engine] ?? "llama-server";
+      const parts = [binary];
+      if (!hasModel) parts.push('-m "$MODEL_PATH"');
+      if (!hasCtx) parts.push('-c "$CTX"');
+      if (!hasKv) parts.push('--cache-type-k "$KV" --cache-type-v "$KV"');
+      if (!hasPort) parts.push("--port 8080");
+      if (flags) parts.push(flags);
+      command = `exec ${parts.join(" ")}`;
+    }
+
+    const lines = [
+      "#!/usr/bin/env bash",
+      "set -euo pipefail",
+      "",
+      "# The Trace Manifest — Community Tuning Profile",
+      `# GPU: ${d.gpuLabel || "Unknown GPU"} (run ${d.id || "community-run"})`,
+      `# Engine: ${engine}${d.engineVersion ? ` (${d.engineVersion})` : ""}`,
+      `# Model: ${model}${quant ? ` (${quant})` : ""}`,
+      `# Context: ${context} tokens · KV cache: ${kv}`,
+      `# Measured: prefill ${d.prefill || "?"} tok/s · decode ${d.decode || "?"} tok/s`,
+      `# System RAM reported: ${d.ram || "?"} GiB`,
+      "",
+      `MODEL_PATH="\${MODEL_PATH:-${modelPath}}"`,
+      `CTX="${context}"`,
+      `KV="${kv}"`,
+      "",
+      "# Download matching weights first, for example:",
+      `#   hf download <owner/repo> --include "*${quant || "Q4_K_M"}*" --local-dir ./models`,
+      command,
+      "",
+    ];
+    return lines.join("\n");
+  }
+
+  document.getElementById("community-table")?.addEventListener("click", (event) => {
+    const target = event.target as HTMLElement | null;
+    const button = target?.closest?.("[data-tuning-download]") as HTMLButtonElement | null;
+    if (!button) return;
+    const row = button.closest("tr[data-benchmark-row]") as HTMLTableRowElement | null;
+    if (!row) return;
+    const script = buildTuningScript(row);
+    const blob = new Blob([script], { type: "text/x-shellscript;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `${safeFilePart(row.dataset.engine || "engine")}-${safeFilePart(row.dataset.model || "model")}-launch.sh`;
+    link.style.display = "none";
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  });
+</script>

@@ -3,6 +3,7 @@ import { authenticateAccessRequest } from "../../../security/access-auth";
 import { sameOriginRequest } from "../../../security/origin-policy";
 import { auditDenial, handleAdminProxyRequest } from "./[...path]";
 import { parseCapturePayload, readCaptureBody, sha256, signReceipt } from "../../../lib/server/capture-receipt";
+import { hasSocialPostIdentity, isSocialPlatform, socialPostIdentity } from "../../../lib/server/social-capture";
 export const prerender = false;
 
 export const POST: APIRoute = async ({ request, locals }) => {
@@ -43,7 +44,18 @@ export const POST: APIRoute = async ({ request, locals }) => {
     let duplicate = false;
     let replay = false;
     if (kind === "social") {
-      const row = await env.DB.prepare(`SELECT id, submitted_by, submission_reason, reviewer_notes
+      // A capture is de-duplicated by platform/post identity, so read the row
+      // back the same way the Worker matched it. Rows written before the
+      // capture migration have no identity and still match their exact URL.
+      const postIdentity = isSocialPlatform(p.platform) ? await socialPostIdentity(p.platform, p.url) : null;
+      const capture = await hasSocialPostIdentity(env.DB);
+      const byIdentity = capture && postIdentity
+        ? await env.DB.prepare(`SELECT id, submitted_by, submission_reason, reviewer_notes
+            FROM social_signals WHERE post_identity_key = ? ORDER BY id LIMIT 1`)
+          .bind(postIdentity.identityKey)
+          .first<{ id: number; submitted_by: string; submission_reason: string; reviewer_notes: string | null }>()
+        : null;
+      const row = byIdentity ?? await env.DB.prepare(`SELECT id, submitted_by, submission_reason, reviewer_notes
         FROM social_signals WHERE canonical_url_hash = ? AND canonical_url = ?`)
         .bind(await sha256(p.url), p.url)
         .first<{ id: number; submitted_by: string; submission_reason: string; reviewer_notes: string | null }>();

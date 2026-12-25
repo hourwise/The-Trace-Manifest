@@ -1,0 +1,313 @@
+---
+import AdminLayout from "../../layouts/AdminLayout.astro";
+import { sameOriginRequest } from "../../security/origin-policy";
+import { listImportQueue, reviewImportItem, type ImportQueueItem, type ImportReviewState } from "../../lib/server/knowledge-import";
+
+export const prerender = false;
+const actor = Astro.locals.operator;
+if (!actor) return new Response("Authentication required", { status: 401 });
+const env = Astro.locals.runtime.env;
+const db = env.DB as D1Database | undefined;
+const isPublisher = actor.role === "publisher";
+const states = new Set(["pending", "approved", "rejected", "withdrawn", "all"]);
+let state = Astro.url.searchParams.get("state") ?? "pending";
+if (!states.has(state)) state = "pending";
+let error = "";
+
+// The promoted candidate id is echoed only after strict validation; it comes
+// from reviewImportItem's deterministic `import-<id>` contract.
+const reviewedParam = Astro.url.searchParams.get("reviewed");
+const promotedParam = Astro.url.searchParams.get("promoted") ?? "";
+const engramPromoted = Astro.url.searchParams.get("engram") === "1";
+const promotedCandidateId = /^import-\d{1,19}$/.test(promotedParam) ? promotedParam : "";
+let message = "";
+if (reviewedParam === "approved") {
+  message = promotedCandidateId
+    ? `Approved and promoted to the TRACE Desk queue as candidate ${promotedCandidateId}${engramPromoted ? " (+ staged in Engram Matrix as candidate)" : ""}.`
+    : `Imported item approved${engramPromoted ? " (+ staged in Engram Matrix as candidate)" : ""}.`;
+} else if (reviewedParam === "rejected") {
+  message = "Imported item rejected.";
+}
+
+function formValue(form: FormData, ...keys: string[]): string {
+  for (const key of keys) {
+    const value = form.get(key);
+    if (typeof value === "string" && value.trim()) return value.trim();
+  }
+  return "";
+}
+
+if (Astro.request.method === "POST") {
+  if (!isPublisher || !sameOriginRequest(Astro.request, env)) {
+    return new Response("Publisher permission and same-origin confirmation required", { status: 403 });
+  }
+  if (!db) return new Response("Database unavailable", { status: 503 });
+  let form: FormData;
+  try { form = await Astro.request.formData(); } catch {
+    return new Response("The form could not be read.", { status: 413 });
+  }
+  const rawItemId = formValue(form, "itemId", "item_id", "id");
+  const rawDecision = formValue(form, "decision", "action");
+  const decision = rawDecision === "approved" || rawDecision === "approve" ? "approved"
+    : rawDecision === "rejected" || rawDecision === "reject" ? "rejected" : null;
+  const postedState = formValue(form, "state");
+  if (states.has(postedState)) state = postedState;
+  try {
+    if (!rawItemId || !decision) throw new Error("A review decision and imported item are required.");
+    const note = formValue(form, "note", "reviewNote") || null;
+    const promoteEngramOnly = decision === "approved" && formValue(form, "promoteEngram") === "1";
+    const result = await reviewImportItem(db, rawItemId, decision, {
+      operator: actor.email, role: actor.role, requestId: crypto.randomUUID(),
+    }, note, { skipDeskPromotion: promoteEngramOnly });
+    const params = new URLSearchParams({ state, reviewed: decision });
+    if (result.promotedCandidateId) params.set("promoted", result.promotedCandidateId);
+    if (promoteEngramOnly) {
+      const candidateTitle = formValue(form, "engramTitle") || result.item_id;
+      const slug = `candidate-${candidateTitle.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 48) || result.id}`;
+      try {
+        await db.prepare(
+          `INSERT INTO model_variants
+             (id, model_family, display_name, total_params_b, active_params_b, is_moe, quant_format,
+              weight_size_gib, max_context, is_abliterated, tags_json, hf_repo, updated_at)
+           VALUES (?, ?, ?, 1, 1, 0, 'candidate', 0, 4096, 0, '["candidate","promoted_from_import"]', ?, datetime('now'))
+           ON CONFLICT(id) DO UPDATE SET display_name = excluded.display_name, updated_at = datetime('now')`,
+        ).bind(slug, candidateTitle.slice(0, 60), `${candidateTitle.slice(0, 80)} (Candidate)`, result.canonical_url).run();
+        params.set("engram", "1");
+      } catch { /* non-fatal if 0083 absent */ }
+    }
+    return Astro.redirect(`/admin/imports?${params.toString()}`, 303);
+  } catch (cause) {
+    Astro.response.status = 422;
+    error = cause instanceof Error ? cause.message : "The import review could not be saved.";
+  }
+}
+
+let items: ImportQueueItem[] = [];
+if (db) {
+  try {
+    items = await listImportQueue(db, { state: state as ImportReviewState | "all", limit: 100 });
+  } catch (cause) {
+    error = cause instanceof Error ? cause.message : "The import queue is unavailable.";
+  }
+} else {
+  error = "The import queue database is unavailable.";
+}
+
+type UnknownRecord = Record<string, unknown>;
+const isRecord = (value: unknown): value is UnknownRecord =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+const MAX_RENDERED_RAW_JSON = 20_000;
+
+function previewFor(item: ImportQueueItem) {
+  const outer = item.payload;
+  const inner = isRecord(outer.payload) ? outer.payload : {};
+  const scopes = [inner, outer];
+  let score: number | null = null;
+  let evidenceStatus: string | null = null;
+  let scoreDetail = "";
+  let quote = "";
+  let spanStart: number | null = null;
+  let spanEnd: number | null = null;
+  let summary = "";
+  let category = "";
+  let title = "";
+  let sourceName = "";
+  let groundedCount = 0;
+  for (const scope of scopes) {
+    const trace = isRecord(scope.trace_score) ? scope.trace_score
+      : isRecord(scope.traceScore) ? scope.traceScore : null;
+    if (score === null) {
+      const candidateScore = trace
+        ? (typeof trace.provisional_local_score === "number" ? trace.provisional_local_score
+          : typeof trace.score === "number" ? trace.score : null)
+        : typeof scope.provisional_local_score === "number" ? scope.provisional_local_score : null;
+      if (candidateScore !== null && Number.isFinite(candidateScore)) score = candidateScore;
+      const status = trace
+        ? (typeof trace.evidence_status === "string" ? trace.evidence_status
+          : typeof trace.evidenceStatus === "string" ? trace.evidenceStatus : null)
+        : typeof scope.evidence_status === "string" ? scope.evidence_status : null;
+      if (status) evidenceStatus = status;
+    }
+    if (!scoreDetail && trace) {
+      const breakdown = isRecord(trace.breakdown) ? trace.breakdown : null;
+      const aggregate = breakdown && isRecord(breakdown.aggregate) ? breakdown.aggregate : null;
+      const inputs = breakdown && isRecord(breakdown.inputs) ? breakdown.inputs : null;
+      const parts: string[] = [];
+      if (aggregate && typeof aggregate.score === "number" && Number.isFinite(aggregate.score)) {
+        parts.push(`claim aggregate ${Math.round(aggregate.score)}/100`);
+      }
+      if (inputs) {
+        if (typeof inputs.claim_count === "number") parts.push(`${inputs.claim_count} grounded claim${inputs.claim_count === 1 ? "" : "s"}`);
+        if (typeof inputs.category === "string") parts.push(`category ${inputs.category}`);
+        if (typeof inputs.source_type === "string") parts.push(`source type ${inputs.source_type}`);
+        if (typeof inputs.freshness === "string") parts.push(`freshness ${inputs.freshness}`);
+        if (typeof inputs.confidence === "number" && Number.isFinite(inputs.confidence)) parts.push(`confidence ${Math.round(inputs.confidence * 100)}%`);
+      }
+      if (parts.length > 0) scoreDetail = parts.join(" · ");
+    }
+    if (!summary && typeof scope.summary === "string") summary = scope.summary;
+    if (!category && typeof scope.category === "string") category = scope.category;
+    if (!title && typeof scope.title === "string") title = scope.title;
+    if (!sourceName) {
+      const source = isRecord(scope.source) ? scope.source : null;
+      if (source && typeof source.name === "string" && source.name.trim()) sourceName = source.name.trim();
+      else if (typeof scope.source_name === "string" && scope.source_name.trim()) sourceName = scope.source_name.trim();
+    }
+    for (const key of ["grounded_claims", "claims", "grounded_entities"]) {
+      if (Array.isArray(scope[key])) groundedCount += scope[key].length;
+    }
+    if (!quote) {
+      const candidates = [
+        ...(Array.isArray(scope.grounded_claims) ? scope.grounded_claims : []),
+        ...(Array.isArray(scope.claims) ? scope.claims : []),
+        ...(Array.isArray(scope.grounded_entities) ? scope.grounded_entities : []),
+      ];
+      for (const candidate of candidates) {
+        if (!isRecord(candidate)) continue;
+        if (typeof candidate.quote === "string" && candidate.quote.trim()) {
+          quote = candidate.quote;
+          if (typeof candidate.start === "number") spanStart = candidate.start;
+          if (typeof candidate.end === "number") spanEnd = candidate.end;
+          break;
+        }
+      }
+      if (!quote && typeof scope.quote === "string" && scope.quote.trim()) {
+        quote = scope.quote;
+        if (typeof scope.start === "number") spanStart = scope.start;
+        if (typeof scope.end === "number") spanEnd = scope.end;
+      }
+      const span = isRecord(scope.source_span) ? scope.source_span : isRecord(scope.span) ? scope.span : null;
+      if (!quote && span && typeof span.quote === "string" && span.quote.trim()) {
+        quote = span.quote;
+        if (typeof span.start === "number") spanStart = span.start;
+        if (typeof span.end === "number") spanEnd = span.end;
+      }
+      if (!quote && typeof scope.excerpt === "string") quote = scope.excerpt;
+    }
+  }
+  const rawJson = item.payload_json.length > MAX_RENDERED_RAW_JSON
+    ? `${item.payload_json.slice(0, MAX_RENDERED_RAW_JSON)}\n… truncated: ${item.payload_json.length} characters stored in the queue row …`
+    : item.payload_json;
+  return {
+    score, evidenceStatus, scoreDetail, quote: quote.slice(0, 600),
+    spanStart, spanEnd, summary: summary.slice(0, 500), category, title, sourceName,
+    groundedCount, rawJson,
+  };
+}
+
+const displayItems = items.map((item) => ({ ...item, preview: previewFor(item) }));
+const grouped = new Map<string, typeof displayItems>();
+for (const item of displayItems) {
+  const bucket = grouped.get(item.batch_id);
+  if (bucket) bucket.push(item);
+  else grouped.set(item.batch_id, [item]);
+}
+const batches = [...grouped.entries()];
+---
+
+<AdminLayout title="Imports — TRACE Admin" description="Review local-first news and knowledge imports before promotion.">
+  <div class="wrap">
+    <h1>Import review queue</h1>
+    <p>
+      <a href="/admin">Admin</a> · <a href="/admin/desk">TRACE Desk</a> ·
+      <a href="/admin/knowledge">Knowledge Builder</a>
+    </p>
+    <p>Local-first acquisition stages editorial stories and claims as pending. Publishers approve or reject them here; approving an editorial item promotes it to a governed TRACE Desk candidate, and deterministic catalogue records may be auto-promoted with an audit trail.</p>
+    <p class="filters">
+      <a href="/admin/imports?state=pending" aria-current={state === "pending" ? "page" : undefined}>Pending</a> ·
+      <a href="/admin/imports?state=approved" aria-current={state === "approved" ? "page" : undefined}>Approved</a> ·
+      <a href="/admin/imports?state=rejected" aria-current={state === "rejected" ? "page" : undefined}>Rejected</a> ·
+      <a href="/admin/imports?state=all" aria-current={state === "all" ? "page" : undefined}>All</a>
+    </p>
+    {error && <p role="alert" class="card">{error}</p>}
+    {message && (
+      <p role="status" class="card banner">
+        {message}
+        {promotedCandidateId && <a class="btn" href="/admin/desk?filter=needs_review">Open TRACE Desk</a>}
+      </p>
+    )}
+    {!isPublisher && <p class="card">Read-only access. A publisher approves or rejects imported items.</p>}
+    {batches.length === 0 && <p class="card">No imported items match this filter.</p>}
+    {batches.map(([batchId, batchItems]) => (
+      <section class="card batch">
+        <h2>Batch <code>{batchId}</code></h2>
+        <p class="meta">{batchItems[0]?.local_run_id ? `Run ${batchItems[0].local_run_id} · ` : ""}{batchItems.length} item{batchItems.length === 1 ? "" : "s"}</p>
+        {batchItems.map((item) => (
+          <article class="import-item" data-record-type={item.record_type}>
+            <h3>{item.preview.title || item.item_id}</h3>
+            <p class="meta">
+              <span class="badge">{item.record_type.replaceAll("_", " ")}</span>
+              <span class="badge">{item.review_state}</span>
+              {item.preview.score !== null && (
+                <span class="badge score">TRACE Score {Math.round(item.preview.score)}/100{item.preview.evidenceStatus ? ` · ${item.preview.evidenceStatus}` : ""}</span>
+              )}
+              {item.preview.category && <span class="badge">{item.preview.category}</span>}
+              {item.preview.sourceName && <span class="badge">Feed: {item.preview.sourceName}</span>}
+            </p>
+            <p>Source: <a href={item.canonical_url} rel="noopener noreferrer">{item.canonical_url}</a></p>
+            {item.preview.summary && <p>{item.preview.summary}</p>}
+            {item.preview.scoreDetail && <p class="meta">Score breakdown: {item.preview.scoreDetail}</p>}
+            {item.preview.quote && (
+              <blockquote>
+                {item.preview.quote}
+                {item.preview.spanStart !== null && item.preview.spanEnd !== null && (
+                  <cite> span {item.preview.spanStart}–{item.preview.spanEnd}</cite>
+                )}
+              </blockquote>
+            )}
+            {item.preview.groundedCount > 1 && (
+              <p class="meta">{item.preview.groundedCount} grounded passages attached to this item.</p>
+            )}
+            <p class="meta">Item <code>{item.item_id}</code> · reviewer required: {item.reviewer_required === 1 ? "yes" : "no"}</p>
+            {isPublisher && item.review_state === "pending" && (
+              <div class="actions">
+                <form method="post" action={`/admin/imports?state=${encodeURIComponent(state)}`}>
+                  <input type="hidden" name="itemId" value={item.id} />
+                  <input type="hidden" name="state" value={state} />
+                  <input type="hidden" name="decision" value="approved" />
+                  <button type="submit" class="btn">Approve → TRACE Desk</button>
+                </form>
+                <form method="post" action={`/admin/imports?state=${encodeURIComponent(state)}`}>
+                  <input type="hidden" name="itemId" value={item.id} />
+                  <input type="hidden" name="state" value={state} />
+                  <input type="hidden" name="decision" value="approved" />
+                  <input type="hidden" name="promoteEngram" value="1" />
+                  <input type="hidden" name="engramTitle" value={item.preview.title || item.item_id} />
+                  <button type="submit" class="btn">Engram Only (No Story)</button>
+                </form>
+                <form method="post" action={`/admin/imports?state=${encodeURIComponent(state)}`}>
+                  <input type="hidden" name="itemId" value={item.id} />
+                  <input type="hidden" name="state" value={state} />
+                  <input type="hidden" name="decision" value="rejected" />
+                  <button type="submit" class="btn">Reject</button>
+                </form>
+              </div>
+            )}
+            <details class="raw">
+              <summary>Raw payload JSON</summary>
+              <pre><code>{item.preview.rawJson}</code></pre>
+            </details>
+          </article>
+        ))}
+      </section>
+    ))}
+  </div>
+</AdminLayout>
+
+<style>
+  .filters { margin: 1rem 0 1.5rem; }
+  .banner { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .75rem; }
+  .batch { margin-block: 1.5rem; }
+  .import-item { border-top: 1px solid var(--color-border, #ddd); padding-top: 1rem; margin-top: 1rem; }
+  .import-item h3 { margin: 0 0 .5rem; font-size: 1.05rem; }
+  .badge { display: inline-block; padding: .15rem .5rem; margin-right: .4rem; border-radius: 4px; font-size: .75rem; background: var(--color-bg-muted, #f3f3f3); border: 1px solid var(--color-border, #ddd); }
+  .score { font-weight: 600; }
+  blockquote { margin: .75rem 0; padding: .5rem .75rem; border-left: 3px solid var(--color-border, #ccc); }
+  .actions { display: flex; gap: .75rem; margin-top: .75rem; }
+  .meta { font-size: .85rem; color: var(--color-muted, #666); }
+  details.raw { margin-top: .75rem; }
+  details.raw summary { cursor: pointer; font-size: .85rem; color: var(--color-muted, #666); }
+  details.raw pre { margin: .5rem 0 0; padding: .75rem; max-height: 24rem; overflow: auto; background: var(--color-bg-muted, #f6f6f6); border: 1px solid var(--color-border, #ddd); border-radius: 4px; }
+  details.raw pre code { white-space: pre-wrap; word-break: break-word; font-size: .8rem; }
+</style>

@@ -4,6 +4,9 @@
 // Uses the Cloudflare Pages binding configured in the dashboard.
 // Local dev uses `wrangler pages dev` or the platform proxy.
 
+import { decodeHtmlEntities } from "./preview-image";
+import { formatPublicDate, sortByPublicDate } from "./public-dates";
+
 // ============================================================
 // Types for the public data layer
 // ============================================================
@@ -16,6 +19,8 @@ export interface PublicStory {
   editorialAnalysis: string | null;
   whyItMatters: string | null;
   headlineImageUrl: string | null;
+  /** The source article: image credits link to it. */
+  canonicalUrl: string | null;
   topic: string | null;
   evidenceStatus: string;
   sourceClass: string | null;
@@ -57,22 +62,39 @@ export interface RelatedStory {
 // Column mapping: D1 snake_case → JS camelCase
 // ============================================================
 
+export const PUBLIC_REVIEWER_NAME = "TRACE Editorial Desk";
+
+/**
+ * Public byline for a reviewer. `reviewed_by` holds the reviewer's sign-in
+ * identity (an email address) for the audit trail and must never be rendered.
+ */
+export function publicReviewerName(reviewedBy: string | null | undefined): string | null {
+  return reviewedBy && reviewedBy.trim() ? PUBLIC_REVIEWER_NAME : null;
+}
+
+/** Early imports kept raw feed markup such as "<![CDATA[Title]]>"; show readers the text only. */
+export function publicText<T extends string | null | undefined>(value: T): T {
+  if (typeof value !== "string") return value;
+  return decodeHtmlEntities(value.replace(/<!\[CDATA\[|\]\]>/g, "")).trim() as T;
+}
+
 function mapStory(row: Record<string, unknown>): PublicStory {
   return {
     id: row.id as number,
     slug: row.slug as string,
-    headline: (row.headline ?? row.title) as string,
-    summary: row.summary as string | null,
-    editorialAnalysis: row.editorial_analysis as string | null,
-    whyItMatters: row.why_it_matters as string | null,
+    headline: publicText((row.headline ?? row.title) as string),
+    summary: publicText(row.summary as string | null),
+    editorialAnalysis: publicText(row.editorial_analysis as string | null),
+    whyItMatters: publicText(row.why_it_matters as string | null),
     headlineImageUrl: safePublicUrl(row.headline_image_url as string | null),
+    canonicalUrl: safePublicUrl((row.canonical_url as string | null) ?? null),
     topic: row.topic as string | null,
     evidenceStatus: row.evidence_status as string,
     sourceClass: row.source_class as string | null,
     publicationStatus: row.publication_status as string,
-    publishedAt: row.published_at as string | null,
+    publishedAt: formatPublicDate(row.published_at as string | null),
     lastCheckedAt: row.last_checked_at as string,
-    reviewedBy: row.reviewed_by as string | null,
+    reviewedBy: publicReviewerName(row.reviewed_by as string | null),
     reviewedAt: row.reviewed_at as string | null,
     sourceCount: row.source_count as number,
     primarySourceUrl: safePublicUrl(row.primary_source_url as string | null),
@@ -116,7 +138,7 @@ export async function getPublishedStories(db: D1Database, options: {
 
   let query = `
     SELECT sc.id, sc.slug, sc.title, sc.summary, sc.editorial_analysis,
-           sc.why_it_matters, sc.headline_image_url, sc.topic, sc.evidence_status,
+           sc.why_it_matters, sc.headline_image_url, sc.canonical_url, sc.topic, sc.evidence_status,
            sc.source_class, sc.publication_status, sc.published_at, sc.last_checked_at,
            sc.reviewed_by, sc.reviewed_at,
            (SELECT COUNT(*) FROM story_cluster_members count_scm
@@ -143,22 +165,12 @@ export async function getPublishedStories(db: D1Database, options: {
     params.push(options.topic);
   }
 
-  query += ` ORDER BY
-    CASE sc.evidence_status
-      WHEN 'confirmed' THEN 0
-      WHEN 'strongly_supported' THEN 1
-      WHEN 'provisionally_supported' THEN 2
-      WHEN 'vendor_reported' THEN 3
-      WHEN 'community_reported' THEN 4
-      WHEN 'disputed' THEN 5
-      ELSE 6
-    END,
-    sc.published_at DESC
+  query += ` ORDER BY datetime(sc.published_at) DESC, sc.id DESC
     LIMIT ? OFFSET ?`;
   params.push(limit, offset);
 
   const result = await db.prepare(query).bind(...params).all<Record<string, unknown>>();
-  return result.results.map(mapStory);
+  return sortByPublicDate(result.results.map(mapStory));
 }
 
 /**
@@ -199,19 +211,23 @@ export async function getSupersedingStory(
   return row ? { slug: row.slug, headline: row.headline } : null;
 }
 
+// Older long headlines were cut mid-word, leaving "--" or a trailing "-" in
+// published addresses. Those addresses are permanent, so they must resolve.
+const STORY_SLUG = /^[a-z0-9][a-z0-9-]*$/;
+
 export async function getPublishedStoryBySlug(
   db: D1Database,
   slug: string,
   options: { includeRetired?: boolean } = {},
 ): Promise<PublicStory | null> {
-  if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug) || slug.length > 100) return null;
+  if (!STORY_SLUG.test(slug) || slug.length > 100) return null;
   const visible = options.includeRetired
     ? `((${publicStoryEligibilitySql("sc")}) OR (${retiredPublicStorySql("sc")}))`
     : publicStoryEligibilitySql("sc");
 
   const row = await db.prepare(`
     SELECT sc.id, sc.slug, sc.title, sc.summary, sc.editorial_analysis,
-           sc.why_it_matters, sc.headline_image_url, sc.topic, sc.evidence_status,
+           sc.why_it_matters, sc.headline_image_url, sc.canonical_url, sc.topic, sc.evidence_status,
            sc.source_class, sc.publication_status, sc.published_at, sc.last_checked_at,
            sc.reviewed_by, sc.reviewed_at,
            (SELECT COUNT(*) FROM story_cluster_members count_scm
@@ -267,7 +283,7 @@ export function parsePublishedBriefingItems(contentJson: string): PublicBriefing
       if (
         Object.keys(item).some((key) => !["storyId", "slug", "headline", "evidenceStatus", "why"].includes(key))
         || !Number.isInteger(item.storyId) || Number(item.storyId) < 1
-        || typeof item.slug !== "string" || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(item.slug) || item.slug.length > 100
+        || typeof item.slug !== "string" || !STORY_SLUG.test(item.slug) || item.slug.length > 100
         || typeof item.headline !== "string" || item.headline.trim().length < 1 || item.headline.length > 200
         || typeof item.why !== "string" || item.why.trim().length < 1 || item.why.length > 500
         || typeof item.evidenceStatus !== "string" || !PUBLIC_EVIDENCE_STATES.has(item.evidenceStatus)
@@ -364,7 +380,7 @@ export async function getPublishedSourcesForStory(db: D1Database, storyId: numbe
 
   return result.results.flatMap((r): PublicSource[] => {
     const url = safePublicUrl(r.url);
-    return url ? [{ label: r.label, url, sourceName: r.source_name, sourceTier: r.source_tier }] : [];
+    return url ? [{ label: publicText(r.label), url, sourceName: r.source_name, sourceTier: r.source_tier }] : [];
   });
 }
 
@@ -476,22 +492,25 @@ export interface PublicCorrection {
   evidenceUrl: string | null;
   impact: string | null;
   correctedAt: string;
+  storyTitle: string;
+  storySlug: string | null;
 }
 
 export async function getPublishedCorrections(db: D1Database, limit = 50): Promise<PublicCorrection[]> {
   const boundedLimit = Math.max(1, Math.min(Number.isInteger(limit) ? limit : 50, 100));
   const result = await db.prepare(`
     SELECT c.id, c.correction_type, c.previous_statement, c.updated_statement, c.reason,
-           c.evidence_url, c.impact, c.corrected_at
+           c.evidence_url, c.impact, c.corrected_at, sc.title AS story_title, sc.slug AS story_slug
     FROM corrections c
     JOIN story_clusters sc ON sc.id = c.cluster_id
-    WHERE c.published = 1 AND sc.publication_status = 'published' AND sc.published_at IS NOT NULL
+    WHERE c.published = 1 AND sc.publication_status IN ('published', 'withdrawn', 'superseded') AND sc.published_at IS NOT NULL
       AND datetime(sc.published_at) <= datetime('now')
       AND sc.reviewed_by IS NOT NULL AND sc.reviewed_at IS NOT NULL
     ORDER BY c.corrected_at DESC LIMIT ?
   `).bind(boundedLimit).all<{
     id: number; correction_type: string; previous_statement: string; updated_statement: string;
     reason: string; evidence_url: string | null; impact: string | null; corrected_at: string;
+    story_title: string; story_slug: string | null;
   }>();
   return result.results.map((row) => ({
     id: row.id,
@@ -502,5 +521,7 @@ export async function getPublishedCorrections(db: D1Database, limit = 50): Promi
     evidenceUrl: safePublicUrl(row.evidence_url),
     impact: row.impact,
     correctedAt: row.corrected_at,
+    storyTitle: publicText(row.story_title),
+    storySlug: row.story_slug,
   }));
 }

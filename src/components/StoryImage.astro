@@ -1,0 +1,106 @@
+---
+// The Trace Manifest — Story preview image.
+// A fixed aspect-ratio box so the page does not shift while the image loads,
+// lazy by default, and the whole box disappears if the image fails to load.
+// The image is decorative: the headline always carries the meaning next to it,
+// so alt stays empty and the hero variant credits the hosting site instead.
+
+import { imageCredit, normalizeImageUrl } from "../lib/server/preview-image";
+
+export interface Props {
+  /** Stored or collected preview image address. Nothing renders unless it is usable. */
+  src?: string | null;
+  /** Story's source article address: credits and links "Image: <host>". */
+  pageUrl?: string | null;
+  /** "hero" for the story page, "thumb" for cards and admin rows. */
+  variant?: "hero" | "thumb";
+  /** Load eagerly (above the fold); otherwise the browser defers it. */
+  eager?: boolean;
+  /** Show the credit on a thumb as well (public cards always credit the publisher). */
+  credit?: boolean;
+}
+
+const { src, pageUrl, variant: rawVariant = "hero", eager = false, credit: showCredit = rawVariant !== "thumb" } = Astro.props;
+const variant = rawVariant === "thumb" ? "thumb" : "hero";
+const image = normalizeImageUrl(String(src ?? ""));
+
+let pageHref: string | null = null;
+try {
+  const page = new URL(String(pageUrl ?? ""));
+  if ((page.protocol === "https:" || page.protocol === "http:") && !page.username && !page.password) {
+    pageHref = page.href;
+  }
+} catch {
+  pageHref = null;
+}
+const credit = pageHref ? imageCredit(pageHref) : null;
+---
+
+{image && (
+  <figure class:list={["trace-story-image", `trace-story-image--${variant}`]} data-trace-story-image>
+    <div class="trace-story-image__frame">
+      <img
+        src={image}
+        alt=""
+        loading={eager ? "eager" : "lazy"}
+        decoding="async"
+        referrerpolicy="no-referrer"
+      />
+    </div>
+    {showCredit && credit && (
+      <figcaption class="trace-story-image__credit">
+        {pageHref
+          ? <a href={pageHref} target="_blank" rel="noopener noreferrer">Image: {credit}</a>
+          : <span>Image: {credit}</span>}
+      </figcaption>
+    )}
+  </figure>
+)}
+
+<style>
+  .trace-story-image {
+    margin: 0;
+  }
+  .trace-story-image__frame {
+    position: relative;
+    aspect-ratio: 16 / 9;
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    overflow: hidden;
+  }
+  .trace-story-image--thumb .trace-story-image__frame {
+    aspect-ratio: 16 / 9;
+    border-radius: var(--radius);
+  }
+  .trace-story-image__frame img {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+  }
+  .trace-story-image__credit {
+    margin-top: 0.4rem;
+    font-size: 0.78rem;
+    color: var(--muted);
+  }
+  .trace-story-image__credit a {
+    color: inherit;
+  }
+</style>
+
+<script>
+  // A preview address can rot or start blocking other sites' pages. When that
+  // happens the whole box disappears so no empty grey rectangle is left in the
+  // layout. Astro bundles this as a regular script file, so a strict
+  // script-src CSP is fine; no inline handlers are used.
+  const hideBrokenImage = (img: HTMLImageElement) => {
+    img.closest("[data-trace-story-image]")?.setAttribute("hidden", "");
+  };
+  for (const img of document.querySelectorAll<HTMLImageElement>("[data-trace-story-image] img")) {
+    if (img.complete && img.naturalWidth === 0) hideBrokenImage(img);
+    img.addEventListener("error", () => hideBrokenImage(img));
+  }
+</script>

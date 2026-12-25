@@ -11,6 +11,10 @@ import {
 } from "./evidence-scoring";
 import { HIGH_IMPACT_EVIDENCE_STATUSES, requiresHumanStatusApproval } from "./evidence-approval";
 import { triggerKnowledgeReview } from "./knowledge-change-proposals";
+import {
+  EVIDENCE_POLICY_CORRECTION_BY,
+  buildPublishedStoryGuardStatements,
+} from "./published-story-guard";
 
 type RecalculationEvent =
   | "accepted_evidence"
@@ -326,6 +330,38 @@ export async function persistCanonicalStoryScore(
   const highImpactStatuses = [...HIGH_IMPACT_EVIDENCE_STATUSES]
     .map((status) => `'${status}'`)
     .join(",");
+  const currentStory = await db.prepare(
+    "SELECT id, evidence_status, publication_status, is_published FROM story_clusters WHERE id = ?",
+  ).bind(input.storyId).first<{
+    id: number; evidence_status: string; publication_status: string; is_published: number | null;
+  }>();
+  const updateStatement = db.prepare(`
+      UPDATE story_clusters
+      SET evidence_status = (
+            SELECT snapshot.evidence_status FROM evidence_score_snapshots snapshot WHERE snapshot.id = ?
+          ),
+          updated_at = datetime('now')
+      WHERE id = ?
+        AND evidence_status <> (SELECT snapshot.evidence_status FROM evidence_score_snapshots snapshot WHERE snapshot.id = ?)
+        AND evidence_status NOT IN (${highImpactStatuses})
+        AND (SELECT snapshot.evidence_status FROM evidence_score_snapshots snapshot WHERE snapshot.id = ?)
+              NOT IN (${highImpactStatuses})
+    `).bind(snapshotId, input.storyId, snapshotId, snapshotId);
+  const directUpdateEligible = currentStory
+    && !HIGH_IMPACT_EVIDENCE_STATUSES.has(currentStory.evidence_status)
+    && !HIGH_IMPACT_EVIDENCE_STATUSES.has(input.evidenceStatus);
+  const guardedUpdate = directUpdateEligible
+    ? buildPublishedStoryGuardStatements(
+        db,
+        currentStory,
+        { evidence_status: input.evidenceStatus },
+        updateStatement,
+        {
+          correctedBy: EVIDENCE_POLICY_CORRECTION_BY,
+          reason: `Evidence recalculated under ${EVIDENCE_POLICY_CORRECTION_BY} (${input.triggeringEvent.replaceAll("_", " ")}).`,
+        },
+      )
+    : [updateStatement];
   const statements = [
     db.prepare(`
       INSERT OR IGNORE INTO evidence_score_snapshots
@@ -364,25 +400,14 @@ export async function persistCanonicalStoryScore(
         AND (story.evidence_status IN (${highImpactStatuses})
              OR snapshot.evidence_status IN (${highImpactStatuses}))
     `).bind(approvalId, payloadJson, `status-change:${snapshotId}`, snapshotId),
-    db.prepare(`
-      UPDATE story_clusters
-      SET evidence_status = (
-            SELECT snapshot.evidence_status FROM evidence_score_snapshots snapshot WHERE snapshot.id = ?
-          ),
-          updated_at = datetime('now')
-      WHERE id = ?
-        AND evidence_status <> (SELECT snapshot.evidence_status FROM evidence_score_snapshots snapshot WHERE snapshot.id = ?)
-        AND evidence_status NOT IN (${highImpactStatuses})
-        AND (SELECT snapshot.evidence_status FROM evidence_score_snapshots snapshot WHERE snapshot.id = ?)
-              NOT IN (${highImpactStatuses})
-    `).bind(snapshotId, input.storyId, snapshotId, snapshotId),
+    ...guardedUpdate,
   ];
   const results = await db.batch(statements);
   return {
     snapshotId,
     storySnapshots: Number(results[0]?.meta.changes ?? 0) > 0 ? 1 : 0,
     approvalRequests: Number(results[2]?.meta.changes ?? 0) > 0 ? 1 : 0,
-    statusChanges: Number(results[3]?.meta.changes ?? 0) > 0 ? 1 : 0,
+    statusChanges: Number(results[results.length - 1]?.meta.changes ?? 0) > 0 ? 1 : 0,
   };
 }
 
@@ -526,8 +551,10 @@ export async function recalculateEvidenceScores(
       EVIDENCE_SCORE_POLICY_VERSION, input.triggeringEvent, explanation,
     ));
     const currentStory = await db.prepare(
-      "SELECT evidence_status FROM story_clusters WHERE id = ?",
-    ).bind(storyId).first<{ evidence_status: string }>();
+      "SELECT evidence_status, publication_status, is_published FROM story_clusters WHERE id = ?",
+    ).bind(storyId).first<{
+      evidence_status: string; publication_status: string; is_published: number | null;
+    }>();
     if (currentStory && requiresHumanStatusApproval(currentStory.evidence_status, score.evidenceStatus)) {
       approvalStatementIndexes.push(statements.length);
       statements.push(db.prepare(`
@@ -545,12 +572,28 @@ export async function recalculateEvidenceScores(
         `status-change:${storyId}:${score.evidenceStatus}:${input.triggeringEvent}`,
       ));
     } else {
-      statusStatementIndexes.push(statements.length);
-      statements.push(db.prepare(`
+      const updateStatement = db.prepare(`
         UPDATE story_clusters
         SET evidence_status = ?, updated_at = datetime('now')
         WHERE id = ? AND evidence_status <> ?
-      `).bind(score.evidenceStatus, storyId, score.evidenceStatus));
+      `).bind(score.evidenceStatus, storyId, score.evidenceStatus);
+      const guarded = buildPublishedStoryGuardStatements(
+        db,
+        {
+          id: storyId,
+          evidence_status: currentStory?.evidence_status ?? null,
+          publication_status: currentStory?.publication_status ?? null,
+          is_published: currentStory?.is_published ?? null,
+        },
+        { evidence_status: score.evidenceStatus },
+        updateStatement,
+        {
+          correctedBy: EVIDENCE_POLICY_CORRECTION_BY,
+          reason: `Evidence recalculated under ${EVIDENCE_POLICY_CORRECTION_BY} (${input.triggeringEvent.replaceAll("_", " ")}).`,
+        },
+      );
+      statusStatementIndexes.push(statements.length + guarded.length - 1);
+      statements.push(...guarded);
     }
   }
 

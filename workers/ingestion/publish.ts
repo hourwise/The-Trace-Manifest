@@ -5,6 +5,12 @@
 
 import type { Env } from "./index";
 import { recalculateEvidenceScores } from "../../src/lib/server/evidence-recalculation";
+import {
+  EDITORIAL_CORRECTION_BY,
+  buildPublishedStoryGuardStatements,
+  validatePublicationCopy,
+  wordBoundarySlug,
+} from "../../src/lib/server/published-story-guard";
 
 // ============================================================
 // Types
@@ -44,6 +50,7 @@ export interface PublishedBriefing {
 
 export interface PublishStoryInput {
   clusterId: number;
+  expectedUpdatedAt?: string; // Optional optimistic revision check for saved manual drafts.
   headline?: string;           // Override auto-generated title
   summary?: string;            // Editorial summary (required for publication)
   editorialAnalysis?: string;  // TRACE editorial analysis
@@ -95,13 +102,8 @@ function safeHttpUrl(value: string | undefined): boolean {
 // ============================================================
 
 function generateSlug(title: string, existingSlugs: Set<string>): string {
-  let slug = title
-    .toLowerCase()
-    .replace(/[^\w\s-]/g, "")     // Remove special chars
-    .replace(/[\s_]+/g, "-")      // Replace spaces/underscores with hyphens
-    .replace(/-+/g, "-")          // Collapse multiple hyphens
-    .replace(/^-|-$/g, "")        // Trim leading/trailing hyphens
-    .slice(0, 80);                // Max 80 chars
+  // Cut only at a word boundary; never leave a partial word at the end.
+  let slug = wordBoundarySlug(title, 80) || "story";
 
   // Handle collisions by appending -2, -3, etc.
   if (existingSlugs.has(slug)) {
@@ -120,18 +122,18 @@ function generateSlug(title: string, existingSlugs: Set<string>): string {
 // ============================================================
 
 export async function publishStory(
-  env: Env,
+  env: Pick<Env, "DB"> & Partial<Env>,
   input: PublishStoryInput,
 ): Promise<{ success: boolean; story?: PublishedStory; error?: string }> {
   // 1. Fetch the cluster and verify it exists
   const cluster = await env.DB.prepare(
-    `SELECT id, title, topic, evidence_status, source_class, publication_status,
+    `SELECT id, title, slug, canonical_url, topic, evidence_status, source_class, publication_status,
             published_at, last_checked_at, reviewed_by, reviewed_at
      FROM story_clusters WHERE id = ?`,
   )
     .bind(input.clusterId)
     .first<{
-      id: number; title: string; topic: string | null;
+      id: number; title: string; slug: string | null; canonical_url: string | null; topic: string | null;
       evidence_status: string; source_class: string | null;
       publication_status: string;
       published_at: string | null; last_checked_at: string;
@@ -198,12 +200,25 @@ export async function publishStory(
   ).all<{ slug: string }>();
   const slugSet = new Set(existingSlugs.results.map((r) => r.slug));
 
-  // 5. Generate slug
+  // 5. Validate public copy and generate slug
   const headline = (input.headline || cluster.title).trim();
   if (!boundedText(headline, 5, 200)) {
     return { success: false, error: "The publication headline must be 5-200 characters." };
   }
-  const slug = generateSlug(headline, slugSet);
+  const gate = validatePublicationCopy({
+    title: headline,
+    summary: input.summary,
+    sourceUrl: primaryMember?.url || cluster.canonical_url,
+    editorialAnalysis: input.editorialAnalysis,
+    whyItMatters: input.whyItMatters,
+  });
+  if (!gate.ok) {
+    return { success: false, error: gate.errors.join(" ") };
+  }
+  const existingSlug = typeof cluster.slug === "string" ? cluster.slug.trim() : "";
+  const slug = existingSlug && !existingSlug.startsWith("draft-")
+    ? existingSlug
+    : generateSlug(headline, slugSet);
   if (!slug) return { success: false, error: "The headline cannot produce a valid public slug." };
 
   // 6. Determine image URL — prefer explicit input, fall back to source feed metadata
@@ -246,7 +261,8 @@ export async function publishStory(
          reviewed_at = ?,
          is_published = 1,
          updated_at = ?
-     WHERE id = ? AND publication_status IN ('draft', 'review')`,
+     WHERE id = ? AND publication_status IN ('draft', 'review')
+       AND (? IS NULL OR updated_at = ?)`,
   )
     .bind(
       slug,
@@ -260,6 +276,8 @@ export async function publishStory(
       input.reviewedBy ? now : null,
       now,
       input.clusterId,
+      input.expectedUpdatedAt ?? null,
+      input.expectedUpdatedAt ?? null,
     );
 
   // 8. Mark member feed items as published
@@ -267,11 +285,35 @@ export async function publishStory(
     `UPDATE feed_items
      SET ingestion_status = 'published'
      WHERE id IN (SELECT feed_item_id FROM story_cluster_members WHERE cluster_id = ?)
-       AND ingestion_status NOT IN ('published', 'archived')`,
+       AND ingestion_status NOT IN ('published', 'archived')
+       AND EXISTS (SELECT 1 FROM story_clusters
+         WHERE id = ? AND publication_status = 'published' AND reviewed_at = ?)`,
   )
-    .bind(input.clusterId);
+    .bind(input.clusterId, input.clusterId, now);
 
-  const batchResult = await env.DB.batch([publicationUpdate, memberUpdate]);
+  const publicationStatements = buildPublishedStoryGuardStatements(
+    env.DB,
+    {
+      id: cluster.id,
+      title: cluster.title,
+      slug: cluster.slug,
+      canonical_url: cluster.canonical_url,
+      evidence_status: cluster.evidence_status,
+      source_class: cluster.source_class,
+      publication_status: cluster.publication_status,
+    },
+    {
+      title: headline,
+      slug,
+      summary: input.summary!.trim(),
+      editorial_analysis: input.editorialAnalysis || null,
+      why_it_matters: input.whyItMatters || null,
+    },
+    publicationUpdate,
+    { correctedBy: EDITORIAL_CORRECTION_BY, reason: "Published story updated at publication." },
+  );
+
+  const batchResult = await env.DB.batch([...publicationStatements, memberUpdate]);
   // D1 counts the story_clusters search-index trigger's writes, so success reports more than 1.
   if (Number(batchResult[0].meta.changes ?? 0) < 1) {
     return { success: false, error: "Publication state changed concurrently; reload and review again." };
@@ -330,10 +372,10 @@ export async function updateStoryStatus(
   reason?: string,
 ): Promise<{ success: boolean; error?: string }> {
   const cluster = await env.DB.prepare(
-    `SELECT id, publication_status FROM story_clusters WHERE id = ?`,
+    `SELECT id, publication_status, editorial_analysis FROM story_clusters WHERE id = ?`,
   )
     .bind(clusterId)
-    .first<{ id: number; publication_status: string }>();
+    .first<{ id: number; publication_status: string; editorial_analysis: string | null }>();
 
   if (!cluster) {
     return { success: false, error: `Cluster ${clusterId} not found.` };
@@ -344,7 +386,9 @@ export async function updateStoryStatus(
   }
 
   const now = new Date().toISOString();
-  await env.DB.prepare(
+  const newAnalysis = (cluster.editorial_analysis ?? "")
+    + (reason != null ? ` [Withdrawn: ${reason}]` : "");
+  const statusUpdate = env.DB.prepare(
     `UPDATE story_clusters
      SET publication_status = ?,
          is_published = 0,
@@ -353,8 +397,22 @@ export async function updateStoryStatus(
          updated_at = ?
      WHERE id = ?`,
   )
-    .bind(newStatus, reason, reason, now, clusterId)
-    .run();
+    .bind(newStatus, reason, reason, now, clusterId);
+  const statusStatements = buildPublishedStoryGuardStatements(
+    env.DB,
+    {
+      id: cluster.id,
+      publication_status: cluster.publication_status,
+      editorial_analysis: cluster.editorial_analysis,
+    },
+    { editorial_analysis: newAnalysis },
+    statusUpdate,
+    {
+      correctedBy: EDITORIAL_CORRECTION_BY,
+      reason: `Story marked ${newStatus}${reason ? `: ${reason}` : ""}.`,
+    },
+  );
+  await env.DB.batch(statusStatements);
 
   await recalculateEvidenceScores(env.DB, {
     storyIds: [clusterId],
@@ -718,17 +776,26 @@ export async function archiveCluster(
   clusterId: number,
 ): Promise<{ success: boolean; error?: string }> {
   const cluster = await env.DB.prepare(
-    `SELECT id FROM story_clusters WHERE id = ?`,
-  ).bind(clusterId).first<{ id: number }>();
+    `SELECT id, publication_status, is_published FROM story_clusters WHERE id = ?`,
+  ).bind(clusterId).first<{ id: number; publication_status: string; is_published: number | null }>();
 
   if (!cluster) {
     return { success: false, error: `Cluster ${clusterId} not found.` };
   }
 
-  const changed = await env.DB.prepare(
+  const archiveUpdate = env.DB.prepare(
     `UPDATE story_clusters SET publication_status = 'withdrawn', updated_at = datetime('now')
      WHERE id = ? AND publication_status IN ('draft', 'review')`,
-  ).bind(clusterId).run();
+  ).bind(clusterId);
+  const archiveStatements = buildPublishedStoryGuardStatements(
+    env.DB,
+    cluster,
+    {},
+    archiveUpdate,
+    { correctedBy: EDITORIAL_CORRECTION_BY, reason: "Draft or review cluster archived." },
+  );
+  const archiveResults = await env.DB.batch(archiveStatements);
+  const changed = archiveResults[archiveResults.length - 1];
   // D1 counts rows written by triggers (story_clusters has a search-index
   // update trigger), so a successful single-row update reports more than 1.
   if (Number(changed.meta.changes ?? 0) < 1) {

@@ -253,7 +253,11 @@ async function editorialEvidenceTests(): Promise<void> {
     assert.match(reviewPage, /<details open/, "claims use keyboard-accessible native disclosure");
     assert.match(reviewPage, /Supporting|Disputing/, "supporting and disputing assertions remain visibly distinct");
     assert.equal((reviewPage.match(/\/api\/admin\/cluster-evidence\?clusterId=/g) ?? []).length, 1, "one selected-cluster evidence request is declared");
-    assert.match(reviewPage, /Open deterministic claim extraction/, "no-claim state offers the bounded extraction handoff");
+    // EDITORIAL-05: the no-claim state reads the story-targeted extraction plan and
+    // runs it only from the explicit publisher button, for this story only.
+    assert.match(reviewPage, /\/api\/admin\/extract-cluster-claims\?clusterId=/, "no-claim state reads the story-targeted extraction plan");
+    assert.match(reviewPage, /data-run-story-extraction[^]*addEventListener\("click", \(\) => void runStoryExtraction\(clusterId\)\)/, "extraction runs only from the explicit button");
+    assert.equal((reviewPage.match(/adminFetch\("\/api\/admin\/extract-cluster-claims", \{ method: "POST"/g) ?? []).length, 1, "one story-scoped extraction POST is declared");
     assert.doesNotMatch(reviewPage, /runClaimExtraction|fetch\(["']\/api\/admin\/extract-claims/, "selection does not trigger extraction");
   } finally {
     database.close();

@@ -108,3 +108,5 @@ assert.equal((await render("no-such-story")).status, 404);
 
 db.close();
 console.log("story page render tests passed");
+// CONTENT-READY-02: rendered manual-Knowledge smoke test (package.json is N4-bound).
+await import("./content-ready-02-knowledge-render.test");

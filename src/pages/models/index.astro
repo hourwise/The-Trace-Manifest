@@ -1,37 +1,549 @@
 ---
 import BaseLayout from "../../layouts/BaseLayout.astro";
-import ModelCard from "../../components/ModelCard.astro";
-import { getPublishedModels, getTraceModelScores } from "../../lib/server/catalog-data";
+import {
+  INITIAL_MODEL_LIMIT,
+  compareNullableNumbers,
+  formatContext,
+  formatParams,
+  formatScore,
+  formatSize,
+  loadModelsCatalogue,
+  modelFamilies as getModelFamilies,
+  quantGroup,
+  scopeLabel,
+  sourceLabel,
+  type CatalogueModel,
+  type OpenEvalDisplay,
+} from "../../lib/server/models-view";
 
 export const prerender = false;
-let models: Awaited<ReturnType<typeof getPublishedModels>> = [];
-let traceScores: Awaited<ReturnType<typeof getTraceModelScores>> = [];
+let quantLadder: CatalogueModel[] = [];
+let enginesList: Array<{ slug: string; name: string; repo_url: string | null; supported_backends_json: string; supported_formats_json: string; notes: string | null }> = [];
+let openEvals: OpenEvalDisplay[] = [];
+let scoredVariants: CatalogueModel[] = [];
+let benchmarkTableAvailable = false;
+let harnessList: Array<{ id: string; name: string; vendor: string; tagline: string; repo: string | null; homepage: string | null; source_kind: string; is_ranked: number }> = [];
 let unavailable = false;
 try {
   const db = Astro.locals.runtime.env.DB;
-  [models, traceScores] = await Promise.all([
-    getPublishedModels(db),
-    getTraceModelScores(db),
-  ]);
+  // The loader reads model_benchmark_scores and, when needed,
+  // openevals_leaderboard. benchmarkTableAvailable records whether the
+  // optional benchmark table exists; neither name is shown to readers.
+  const catalogue = await loadModelsCatalogue(db);
+  scoredVariants = catalogue.models;
+  openEvals = catalogue.openEvals;
+  benchmarkTableAvailable = catalogue.benchmarkTableAvailable;
+  quantLadder = scoredVariants.slice()
+    .sort((a, b) => compareNullableNumbers(a.weight_size_gib, b.weight_size_gib))
+    .slice(0, 16);
+  try {
+    enginesList = (await db.prepare(
+      "SELECT slug, name, repo_url, supported_backends_json, supported_formats_json, notes FROM inference_engines ORDER BY name ASC",
+    ).all<any>()).results;
+  } catch { /* Optional engine details. */ }
+  try {
+    harnessList = (await db.prepare(
+      "SELECT id, name, vendor, tagline, repo, homepage, source_kind, is_ranked FROM harness_leaderboard_entries ORDER BY is_ranked DESC, source_kind ASC, name ASC LIMIT 65",
+    ).all<any>()).results;
+  } catch { /* Optional agent-tool details. */ }
 } catch { unavailable = true; }
-const scoreBySlug = new Map(traceScores.filter(s => s.aggregateScore !== null).map(s => [s.modelSlug, s.aggregateScore!]));
-const closedModels = models.filter((item) => item.openness === "closed" || item.openness === "api_only");
-const openModels = models.filter((item) => item.openness === "open_weight" || item.openness === "open_source");
+const showAll = Astro.url.searchParams.get("all") === "1";
+const visibleVariants = showAll ? scoredVariants : scoredVariants.slice(0, INITIAL_MODEL_LIMIT);
+const modelFamilies = getModelFamilies(scoredVariants);
+const maxLadderGib = Math.max(128, ...quantLadder.map((q) => q.weight_size_gib ?? 0));
+const fmtScore = formatScore;
+const scopePill = scopeLabel;
+const sourcePill = sourceLabel;
+
+// BMB was a reserved placeholder column; it is intentionally not rendered.
+
 ---
 
-<BaseLayout title="Model Directory" description="Reviewed model records published by The Trace Manifest.">
-  <div class="wrap" style="max-width:60rem;">
-    <h1 class="display h1">Model Directory</h1>
-    <p class="lead">Only reviewed and explicitly published model records appear here. <a href="/methodology">Methodology &rarr;</a></p>
-    {unavailable ? (
+<BaseLayout title="Model Directory" description="Live open-weight models with evaluation scores, agent tools, and inference engines.">
+  <div class="wrap models-page" style="max-width:76rem;">
+    <header class="models-header">
+      <p class="kicker kicker-accent">Live directory &middot; Hugging Face &amp; GitHub &middot; independent evaluations and model-card results</p>
+      <h1 class="display h1">Model &amp; Evaluation Directory</h1>
+      <p class="lead">Continuously updated open-weight models with evaluation scores, agent tools, and local inference engines. <a href="/hardware">Test on your GPU &rarr;</a></p>
+    </header>
+    {unavailable && (
       <div class="card" style="margin-top:2rem;"><p class="meta">Model data is temporarily unavailable.</p></div>
-    ) : models.length === 0 ? (
-      <div class="card" style="margin-top:2rem;"><p class="meta">No model records have completed editorial review and publication yet.</p></div>
-    ) : (
-      <>
-        {closedModels.length > 0 && <section style="margin-top:2rem;"><h2>Closed and API-only models</h2><div class="grid-2">{closedModels.map((item) => <ModelCard model={item} traceScore={scoreBySlug.get(item.slug) ?? null} />)}</div></section>}
-        {openModels.length > 0 && <section style="margin-top:2rem;"><h2>Open-weight and open-source models</h2><div class="grid-2">{openModels.map((item) => <ModelCard model={item} traceScore={scoreBySlug.get(item.slug) ?? null} />)}</div></section>}
-      </>
+    )}
+    {scoredVariants.length > 0 && (
+      <section id="open-weight-live" class="models-section card" style="padding:1.35rem;">
+        <div class="section-head">
+          <h2 class="display h3">Live Open-Weight &amp; Local Models Catalogue ({scoredVariants.length})</h2>
+          <a href="/hardware" class="meta">Filter by your GPU &rarr;</a>
+        </div>
+        <p class="meta" style="margin-top:0.25rem;font-size:0.85rem;">Model details come from Hugging Face and GitHub. Scores come from independent evaluations or the model’s own published card. <strong>Base</strong> means the result applies to the base model; <strong>quant</strong> means it applies to that exact quantisation. <strong>Eval</strong> means independently evaluated; <strong>card</strong> means vendor-reported; <strong>community</strong> means community-checked. The combined score is a weighted average of reported benchmarks, with missing results left out. A dash means no result was reported.</p>
+        <div class="model-controls" style="display:flex;gap:0.75rem;flex-wrap:wrap;margin-top:0.85rem;">
+          <input id="model-filter" type="search" placeholder="Search by model, family, quant, or engine…" style="flex:1;min-width:260px;padding:0.55rem 0.75rem;border-radius:var(--radius);border:1px solid var(--border);background:var(--surface-2);color:var(--text);" />
+          <select id="model-sort" aria-label="Sort models" style="padding:0.55rem 0.75rem;border-radius:var(--radius);border:1px solid var(--border);background:var(--surface-2);color:var(--text);">
+            <option value="score">Sort: Combined Score (highest first)</option>
+            <option value="score_asc">Sort: Combined Score (lowest first)</option>
+            <option value="size_desc">Sort: Largest First (GiB)</option>
+            <option value="size_asc">Sort: Smallest First (GiB)</option>
+            <option value="ctx_desc">Sort: Context Window</option>
+          </select>
+          <select id="family-filter" aria-label="Filter by family" style="padding:0.55rem 0.75rem;border-radius:var(--radius);border:1px solid var(--border);background:var(--surface-2);color:var(--text);">
+            <option value="all">All families</option>
+            {modelFamilies.map((family) => (
+              <option value={family}>{family}</option>
+            ))}
+          </select>
+          <select id="quant-filter" aria-label="Filter by quant" style="padding:0.55rem 0.75rem;border-radius:var(--radius);border:1px solid var(--border);background:var(--surface-2);color:var(--text);">
+            <option value="all">All</option>
+            <option value="bf16_fp16">BF16/FP16</option>
+            <option value="q8_0">Q8_0</option>
+            <option value="q6_k">Q6_K</option>
+            <option value="q4_k_m">Q4_K_M</option>
+            <option value="iq4_xs">IQ4_XS</option>
+            <option value="iq3_s">IQ3_S</option>
+            <option value="iq2_xxs">IQ2_XXS</option>
+            <option value="nvfp4_fp8">NVFP4/FP8</option>
+          </select>
+          <button id="group-family-toggle" type="button" aria-pressed="false" style="padding:0.55rem 0.85rem;border-radius:var(--radius);border:1px solid var(--border);background:var(--surface-2);color:var(--text);cursor:pointer;">Group by Family</button>
+        </div>
+        <div style="display:flex;gap:0.75rem;align-items:center;flex-wrap:wrap;margin-top:0.75rem;">
+          <p id="model-catalogue-status" class="meta" style="margin:0;">{showAll ? `Showing all ${scoredVariants.length} models` : `Showing the first ${visibleVariants.length} of ${scoredVariants.length} models`}</p>
+          {!showAll && scoredVariants.length > INITIAL_MODEL_LIMIT && (
+            <>
+              <button id="show-all-models" type="button" style="padding:0.45rem 0.75rem;border-radius:var(--radius);border:1px solid var(--border);background:var(--surface-2);color:var(--text);cursor:pointer;">Show all {scoredVariants.length} models</button>
+              <noscript><a href="?all=1">Show all {scoredVariants.length} models without JavaScript</a></noscript>
+            </>
+          )}
+        </div>
+        <div style="overflow-x:auto;margin-top:0.9rem;">
+          <table class="oe-table" id="live-models-table" data-all={showAll ? "true" : "false"} data-total={scoredVariants.length} data-benchmark-table={benchmarkTableAvailable ? "available" : "unavailable"}>
+            <thead>
+              <tr>
+                <th>Model</th>
+                <th>Params</th>
+                <th>Quant</th>
+                <th>Size</th>
+                <th>Context</th>
+                <th>Engine</th>
+                <th title="Weighted average of reported benchmarks; missing results are excluded">Combined</th>
+                <th>SWE</th>
+                <th>Terminal</th>
+                <th>GPQA</th>
+                <th>MMLU-Pro</th>
+                <th>Links</th>
+              </tr>
+            </thead>
+            <tbody>
+              {visibleVariants.map((v) => (
+                <tr
+                  data-search={`${v.display_name} ${v.model_family} ${v.quant_format} ${v.recommended_engine_slug ?? ""} ${v.hf_repo ?? ""}`.toLowerCase()}
+                  data-family={v.model_family}
+                  data-quant={v.quant_format}
+                  data-quant-group={quantGroup(v.quant_format)}
+                  data-score={v.bench?.combined_score ?? ""}
+                  data-size={v.weight_size_gib ?? ""}
+                  data-ctx={v.max_context ?? ""}
+                  data-scope={v.bench?.score_scope ?? ""}
+                  data-source={v.bench?.evidence_source ?? ""}
+                >
+                  <td><strong>{v.display_name}</strong>{v.is_abliterated ? <span class="badge" style="margin-left:0.35rem;font-size:0.68rem;">ABLIT</span> : null}</td>
+                  <td style="white-space:nowrap;">{formatParams(v)}</td>
+                  <td><code>{v.quant_format}</code></td>
+                  <td style="white-space:nowrap;">{formatSize(v.weight_size_gib)}</td>
+                  <td>{formatContext(v.max_context)}</td>
+                  <td><code>{v.recommended_engine_slug ?? "llama-cpp"}</code></td>
+                  <td style="white-space:nowrap;">
+                    {v.bench && v.bench.combined_score !== null && v.bench.combined_score !== undefined ? (
+                      <>
+                        <strong>{fmtScore(v.bench.combined_score)}</strong>
+                        <span class={`score-pill scope-${scopePill(v.bench.score_scope)}`} title={`Score scope: ${v.bench.score_scope === "quant_specific" ? "quant-specific evaluation" : "base model evaluation (not quant-specific)"}`}>{scopePill(v.bench.score_scope)}</span>
+                        <span class={`score-pill source-${v.bench.evidence_source}`} title={`${v.bench.source_name}${v.bench.source_url ? ` · ${v.bench.source_url}` : ""}`}>{sourcePill(v.bench.evidence_source)}</span>
+                        <span class="meta" style="font-size:0.72rem;">({v.bench.eval_count})</span>
+                      </>
+                    ) : "—"}
+                  </td>
+                  <td title={v.bench ? `AIME ${fmtScore(v.bench.aime)} · HLE ${fmtScore(v.bench.hle)} · LiveCodeBench ${fmtScore(v.bench.livecodebench)}` : undefined}>{fmtScore(v.bench?.swe_verified)}</td>
+                  <td>{fmtScore(v.bench?.terminal_bench)}</td>
+                  <td>{fmtScore(v.bench?.gpqa_diamond)}</td>
+                  <td>{fmtScore(v.bench?.mmlu_pro)}</td>
+                  <td style="white-space:nowrap;">
+                    {v.hf_repo && v.hf_repo.includes("/") ? <a href={`https://huggingface.co/${v.hf_repo}`} target="_blank" rel="noopener noreferrer" style="margin-right:0.5rem;">HF &nearr;</a> : null}
+                    <a href="/hardware">Fit &rarr;</a>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </section>
+    )}
+    {openEvals.length > 0 && (
+      <section class="models-section card" style="padding:1.25rem;">
+        <div class="section-head">
+          <h2 class="display h3">OpenEvals Full Agentic Leaderboard ({openEvals.length})</h2>
+          <a href="https://huggingface.co/spaces/OpenEvals/local-llm-leaderboard" target="_blank" rel="noopener noreferrer" class="meta">Source: Hugging Face OpenEvals (MIT) &rarr;</a>
+        </div>
+        <p class="meta" style="margin-top:0.25rem;font-size:0.85rem;">Independent leaderboard results, sorted by the published aggregate score. Snapshot {openEvals[0]?.snapshot_date}; only models with at least four evaluated benchmarks are shown. A dash means that result was not reported.</p>
+        <div style="overflow-x:auto;margin-top:0.9rem;">
+          <table class="oe-table">
+            <thead>
+              <tr>
+                <th>Model</th>
+                <th>Params</th>
+                <th>Aggregate</th>
+                <th>SWE-bench</th>
+                <th>Terminal</th>
+                <th>GPQA</th>
+                <th>MMLU-Pro</th>
+                <th>Evals</th>
+              </tr>
+            </thead>
+            <tbody>
+              {openEvals.map((r) => (
+                <tr>
+                  <td><strong>{r.model_name}</strong></td>
+                  <td>{r.parameters_billions !== null ? `${r.parameters_billions.toFixed(0)}B` : "—"}</td>
+                  <td><strong>{fmtScore(r.aggregate_score)}</strong></td>
+                  <td>{fmtScore(r.swe_verified_score)}</td>
+                  <td>{fmtScore(r.terminal_bench_score)}</td>
+                  <td>{fmtScore(r.gpqa_score)}</td>
+                  <td>{fmtScore(r.mmlu_pro_score)}</td>
+                  <td>{r.coverage_count}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </section>
+    )}
+    <section id="eval-tools" class="models-section card" style="padding:1.25rem;">
+      <div class="section-head">
+        <h2 class="display h3">Open-Source LLM Evaluation Frameworks (6)</h2>
+        <span class="meta">Local &amp; CI Testing</span>
+      </div>
+      <p class="meta" style="margin-top:0.25rem;font-size:0.85rem;">Popular open-source evaluation tools for testing local models, RAG faithfulness, tool-call trajectories, and regression suites.</p>
+      <div class="grid-2" style="margin-top:1rem;gap:0.85rem;">
+        <div class="card" style="padding:0.85rem;background:var(--surface-2);">
+          <div style="display:flex;justify-content:space-between;align-items:baseline;"><strong><a href="https://github.com/confident-ai/deepeval" target="_blank" rel="noopener noreferrer">DeepEval &nearr;</a></strong><span class="meta" style="font-size:0.72rem;">APACHE-2.0</span></div>
+          <p class="meta" style="margin-top:0.35rem;font-size:0.81rem;">Python/pytest-style framework for testing LLM outputs, agent trajectories, and RAG metrics (hallucination, faithfulness, G-Eval) locally or in CI.</p>
+        </div>
+        <div class="card" style="padding:0.85rem;background:var(--surface-2);">
+          <div style="display:flex;justify-content:space-between;align-items:baseline;"><strong><a href="https://docs.ragas.io/en/stable/" target="_blank" rel="noopener noreferrer">Ragas &nearr;</a></strong><span class="meta" style="font-size:0.72rem;">APACHE-2.0</span></div>
+          <p class="meta" style="margin-top:0.35rem;font-size:0.81rem;">Tailored to retrieval quality, grounded generation in RAG pipelines, and agent tool-call/goal metrics.</p>
+        </div>
+        <div class="card" style="padding:0.85rem;background:var(--surface-2);">
+          <div style="display:flex;justify-content:space-between;align-items:baseline;"><strong><a href="https://github.com/promptfoo/promptfoo" target="_blank" rel="noopener noreferrer">Promptfoo &nearr;</a></strong><span class="meta" style="font-size:0.72rem;">MIT</span></div>
+          <p class="meta" style="margin-top:0.35rem;font-size:0.81rem;">YAML/CLI-driven regression testing, side-by-side local model comparisons, red teaming, and tool/trajectory assertions for CI.</p>
+        </div>
+        <div class="card" style="padding:0.85rem;background:var(--surface-2);">
+          <div style="display:flex;justify-content:space-between;align-items:baseline;"><strong><a href="https://github.com/UKGovernmentBEIS/inspect_ai" target="_blank" rel="noopener noreferrer">Inspect AI &nearr;</a></strong><span class="meta" style="font-size:0.72rem;">MIT</span></div>
+          <p class="meta" style="margin-top:0.35rem;font-size:0.81rem;">Created by the UK AI Security Institute for reproducible agent and task evaluations in controlled environments, with a local results viewer.</p>
+        </div>
+        <div class="card" style="padding:0.85rem;background:var(--surface-2);">
+          <div style="display:flex;justify-content:space-between;align-items:baseline;"><strong><a href="https://github.com/comet-ml/opik" target="_blank" rel="noopener noreferrer">Opik &nearr;</a></strong><span class="meta" style="font-size:0.72rem;">APACHE-2.0</span></div>
+          <p class="meta" style="margin-top:0.35rem;font-size:0.81rem;">Self-hosted evaluation platform with datasets, experiments, metrics, trajectory evaluation, and an interactive UI.</p>
+        </div>
+        <div class="card" style="padding:0.85rem;background:var(--surface-2);">
+          <div style="display:flex;justify-content:space-between;align-items:baseline;"><strong><a href="https://github.com/openai/evals" target="_blank" rel="noopener noreferrer">OpenAI Evals &nearr;</a></strong><span class="meta" style="font-size:0.72rem;">MIT</span></div>
+          <p class="meta" style="margin-top:0.35rem;font-size:0.81rem;">Open-source benchmark registry and framework for running standard or custom evaluations against models and workflows.</p>
+        </div>
+      </div>
+    </section>
+    {harnessList.length > 0 && (
+      <section id="harnesses" class="models-section card" style="padding:1.25rem;">
+        <div class="section-head">
+          <h2 class="display h3">Agent Harnesses &amp; Coding Wrappers ({harnessList.length})</h2>
+          <a href="https://huggingface.co/spaces/harness-hub/harness-leaderboard" target="_blank" rel="noopener noreferrer" class="meta">Source: Harness Leaderboard (Apache-2.0) &nearr;</a>
+        </div>
+        <p class="meta" style="margin-top:0.25rem;font-size:0.85rem;">Open-source and commercial coding/agent harnesses tracked by <a href="https://huggingface.co/spaces/harness-hub/harness-leaderboard" target="_blank" rel="noopener noreferrer">Harness Hub (Apache-2.0)</a> — pair lean harnesses (Pi, OpenCode, Goose, Aider, dsh) with local inference engines.</p>
+        <div class="grid-2" style="margin-top:1rem;gap:0.85rem;">
+          {harnessList.map((h) => (
+            <div class="card" style="padding:0.85rem;background:var(--surface-2);">
+              <div style="display:flex;justify-content:space-between;align-items:baseline;gap:0.5rem;">
+                <strong>{h.repo ? <a href={`https://github.com/${h.repo}`} target="_blank" rel="noopener noreferrer">{h.name} &nearr;</a> : (h.homepage ? <a href={h.homepage} target="_blank" rel="noopener noreferrer">{h.name} &nearr;</a> : h.name)}</strong>
+                <span class="meta" style="font-size:0.72rem;">{h.is_ranked ? "RANKED · " : ""}{h.source_kind.toUpperCase()}</span>
+              </div>
+              {h.vendor && <div class="meta" style="font-size:0.76rem;margin-top:0.15rem;">{h.vendor}</div>}
+              {h.tagline && <p class="meta" style="margin-top:0.35rem;font-size:0.81rem;">{h.tagline}</p>}
+            </div>
+          ))}
+        </div>
+      </section>
+    )}
+    {enginesList.length > 0 && (
+      <section class="models-section card" style="padding:1.25rem;">
+        <div class="section-head">
+          <h2 class="display h3">Inference &amp; 3-Tier MoE Offload Engines ({enginesList.length})</h2>
+          <a href="/hardware" class="meta">Check compatibility &amp; launch recipes &rarr;</a>
+        </div>
+        <p class="meta" style="margin-top:0.25rem;font-size:0.85rem;">Local inference engines and model runners, with compatibility notes and launch guidance for different hardware setups.</p>
+        <div class="grid-2" style="margin-top:1rem;gap:0.85rem;">
+          {enginesList.map((e) => {
+            let backends: string[] = [];
+            try { backends = JSON.parse(e.supported_backends_json || "[]"); } catch {}
+            return (
+              <div class="card" style="padding:0.9rem;background:var(--surface-2);">
+                <div style="display:flex;justify-content:space-between;align-items:baseline;gap:0.5rem;">
+                  <strong>{e.repo_url ? <a href={e.repo_url} target="_blank" rel="noopener noreferrer">{e.name} &nearr;</a> : e.name}</strong>
+                  <span class="meta" style="font-size:0.75rem;">{backends.join(" · ")}</span>
+                </div>
+                <p class="meta" style="margin-top:0.35rem;font-size:0.82rem;">{e.notes ?? ""}</p>
+              </div>
+            );
+          })}
+        </div>
+      </section>
+    )}
+    {quantLadder.length > 0 && (
+      <section class="models-section card" style="padding:1.25rem;">
+        <div class="section-head">
+          <h2 class="display h3">Quantisation Footprint Ladder (GiB vs. VRAM Tiers)</h2>
+          <a href="/hardware" class="meta">Test on your rig &rarr;</a>
+        </div>
+        <p class="meta" style="margin-top:0.25rem;font-size:0.85rem;">Compare weight file sizes with common single-card and unified-memory tiers.</p>
+        <div class="ladder-grid">
+          {quantLadder.map((q) => {
+            const pct = Math.max(3, Math.round(((q.weight_size_gib ?? 0) / maxLadderGib) * 100));
+            return (
+              <div class="ladder-row">
+                <span class="ladder-label" title={q.display_name}>{q.display_name} <code>{q.quant_format}</code></span>
+                <div class="ladder-track">
+                  <div class={`ladder-fill ${q.is_moe ? "ladder-moe" : ""}`} style={`width:${pct}%`}></div>
+                </div>
+                <span class="ladder-val">{formatSize(q.weight_size_gib)}</span>
+              </div>
+            );
+          })}
+        </div>
+      </section>
     )}
   </div>
 </BaseLayout>
+
+<script>
+  import {
+    filterCatalogueModels,
+    formatContext,
+    formatParams,
+    formatScore,
+    formatSize,
+    quantGroup,
+    scopeLabel,
+    sourceLabel,
+    sortCatalogueModels,
+    type CatalogueModel,
+    type ModelSortMode,
+  } from "../../lib/server/models-view";
+
+  const input = document.getElementById("model-filter") as HTMLInputElement | null;
+  const sortSel = document.getElementById("model-sort") as HTMLSelectElement | null;
+  const familySel = document.getElementById("family-filter") as HTMLSelectElement | null;
+  const quantSel = document.getElementById("quant-filter") as HTMLSelectElement | null;
+  const groupBtn = document.getElementById("group-family-toggle") as HTMLButtonElement | null;
+  const showAllButton = document.getElementById("show-all-models") as HTMLButtonElement | null;
+  const table = document.getElementById("live-models-table") as HTMLTableElement | null;
+  const tbody = document.querySelector("#live-models-table tbody") as HTMLElement | null;
+  const status = document.getElementById("model-catalogue-status");
+  let grouped = false;
+  let catalogue: CatalogueModel[] | null = null;
+  let catalogueRequest: Promise<CatalogueModel[]> | null = null;
+
+  function currentFilters() {
+    return {
+      search: input?.value ?? "",
+      family: familySel?.value ?? "all",
+      quant: quantSel?.value ?? "all",
+    };
+  }
+
+  function cell(text: string, className = ""): HTMLTableCellElement {
+    const result = document.createElement("td");
+    result.textContent = text;
+    if (className) result.className = className;
+    return result;
+  }
+
+  function codeCell(text: string): HTMLTableCellElement {
+    const result = document.createElement("td");
+    const code = document.createElement("code");
+    code.textContent = text;
+    result.appendChild(code);
+    return result;
+  }
+
+  function pill(className: string, text: string, title: string): HTMLSpanElement {
+    const result = document.createElement("span");
+    result.className = `score-pill ${className}`;
+    result.textContent = text;
+    result.title = title;
+    return result;
+  }
+
+  function modelRow(model: CatalogueModel): HTMLTableRowElement {
+    const row = document.createElement("tr");
+    row.dataset.search = [model.display_name, model.model_family, model.quant_format, model.recommended_engine_slug ?? "", model.hf_repo ?? ""].join(" ").toLowerCase();
+    row.dataset.family = model.model_family;
+    row.dataset.quant = model.quant_format;
+    row.dataset.quantGroup = quantGroup(model.quant_format);
+    row.dataset.score = model.bench?.combined_score === null || model.bench?.combined_score === undefined ? "" : String(model.bench.combined_score);
+    row.dataset.size = model.weight_size_gib === null ? "" : String(model.weight_size_gib);
+    row.dataset.ctx = model.max_context === null ? "" : String(model.max_context);
+    row.dataset.scope = model.bench?.score_scope ?? "";
+    row.dataset.source = model.bench?.evidence_source ?? "";
+
+    const name = document.createElement("td");
+    const strong = document.createElement("strong");
+    strong.textContent = model.display_name;
+    name.appendChild(strong);
+    if (model.is_abliterated) {
+      const badge = document.createElement("span");
+      badge.className = "badge";
+      badge.style.marginLeft = "0.35rem";
+      badge.style.fontSize = "0.68rem";
+      badge.textContent = "ABLIT";
+      name.appendChild(badge);
+    }
+    row.appendChild(name);
+    const params = cell(formatParams(model));
+    params.style.whiteSpace = "nowrap";
+    row.appendChild(params);
+    row.appendChild(codeCell(model.quant_format));
+    const size = cell(formatSize(model.weight_size_gib));
+    size.style.whiteSpace = "nowrap";
+    row.appendChild(size);
+    row.appendChild(cell(formatContext(model.max_context)));
+    row.appendChild(codeCell(model.recommended_engine_slug ?? "llama-cpp"));
+
+    const combined = document.createElement("td");
+    combined.style.whiteSpace = "nowrap";
+    if (model.bench && model.bench.combined_score !== null && model.bench.combined_score !== undefined) {
+      const score = document.createElement("strong");
+      score.textContent = formatScore(model.bench.combined_score);
+      combined.appendChild(score);
+      combined.appendChild(pill(`scope-${scopeLabel(model.bench.score_scope)}`, scopeLabel(model.bench.score_scope), model.bench.score_scope === "quant_specific" ? "Result for this exact quantisation" : "Result for the base model"));
+      combined.appendChild(pill(`source-${model.bench.evidence_source}`, sourceLabel(model.bench.evidence_source), `${model.bench.source_name}${model.bench.source_url ? ` · ${model.bench.source_url}` : ""}`));
+      const count = document.createElement("span");
+      count.className = "meta";
+      count.style.fontSize = "0.72rem";
+      count.textContent = `(${model.bench.eval_count})`;
+      combined.appendChild(count);
+    } else {
+      combined.textContent = "—";
+    }
+    row.appendChild(combined);
+    const swe = cell(formatScore(model.bench?.swe_verified));
+    if (model.bench) swe.title = `AIME ${formatScore(model.bench.aime)} · HLE ${formatScore(model.bench.hle)} · LiveCodeBench ${formatScore(model.bench.livecodebench)}`;
+    row.appendChild(swe);
+    row.appendChild(cell(formatScore(model.bench?.terminal_bench)));
+    row.appendChild(cell(formatScore(model.bench?.gpqa_diamond)));
+    row.appendChild(cell(formatScore(model.bench?.mmlu_pro)));
+
+    const links = document.createElement("td");
+    links.style.whiteSpace = "nowrap";
+    if (model.hf_repo?.includes("/")) {
+      const hf = document.createElement("a");
+      hf.href = `https://huggingface.co/${model.hf_repo}`;
+      hf.target = "_blank";
+      hf.rel = "noopener noreferrer";
+      hf.style.marginRight = "0.5rem";
+      hf.textContent = "HF ↗";
+      links.appendChild(hf);
+    }
+    const fit = document.createElement("a");
+    fit.href = "/hardware";
+    fit.textContent = "Fit →";
+    links.appendChild(fit);
+    row.appendChild(links);
+    return row;
+  }
+
+  function renderCatalogue() {
+    if (!tbody || !catalogue) return;
+    const mode = (sortSel?.value ?? "score") as ModelSortMode;
+    const matching = filterCatalogueModels(catalogue, currentFilters());
+    const sorted = sortCatalogueModels(matching, mode, grouped);
+    tbody.replaceChildren();
+    let lastFamily = "";
+    for (const model of sorted) {
+      if (grouped && model.model_family !== lastFamily) {
+        lastFamily = model.model_family;
+        const familyCount = matching.filter((item) => item.model_family === lastFamily).length;
+        const header = document.createElement("tr");
+        header.className = "family-group-row";
+        const headerCell = document.createElement("td");
+        headerCell.colSpan = 12;
+        headerCell.textContent = `${lastFamily} — ${familyCount} quant${familyCount === 1 ? "" : "s"}`;
+        header.appendChild(headerCell);
+        tbody.appendChild(header);
+      }
+      tbody.appendChild(modelRow(model));
+    }
+    if (status) status.textContent = `Showing ${sorted.length} of ${catalogue.length} models`;
+    if (showAllButton) showAllButton.hidden = true;
+  }
+
+  function ensureCatalogue(): Promise<CatalogueModel[]> {
+    if (catalogue) return Promise.resolve(catalogue);
+    if (!catalogueRequest) {
+      catalogueRequest = fetch("/api/models/catalogue", { headers: { Accept: "application/json" } })
+        .then(async (response) => {
+          if (!response.ok) throw new Error("Catalogue request failed");
+          const payload = await response.json() as { models?: CatalogueModel[] };
+          if (!Array.isArray(payload.models)) throw new Error("Invalid catalogue response");
+          catalogue = payload.models;
+          return catalogue;
+        })
+        .catch((error) => {
+          catalogueRequest = null;
+          throw error;
+        });
+    }
+    return catalogueRequest;
+  }
+
+  async function loadAndApply() {
+    try {
+      await ensureCatalogue();
+      renderCatalogue();
+    } catch {
+      if (status) status.textContent = "The full catalogue could not be loaded. Opening the full list.";
+      if (table?.dataset.all !== "true") window.location.assign("?all=1");
+    }
+  }
+
+  input?.addEventListener("input", () => void loadAndApply());
+  sortSel?.addEventListener("change", () => void loadAndApply());
+  familySel?.addEventListener("change", () => void loadAndApply());
+  quantSel?.addEventListener("change", () => void loadAndApply());
+  showAllButton?.addEventListener("click", () => void loadAndApply());
+  groupBtn?.addEventListener("click", () => {
+    grouped = !grouped;
+    groupBtn.setAttribute("aria-pressed", grouped ? "true" : "false");
+    groupBtn.classList.toggle("active", grouped);
+    void loadAndApply();
+  });
+</script>
+
+<style>
+  .models-header { padding-block: 2.25rem 0.25rem; }
+  .models-header .display { margin-top: 0.6rem; }
+  .spec-row { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+  .models-section { margin-top: 2.25rem; }
+  .models-section .grid-2 { align-items: start; }
+  .ladder-grid { display: grid; gap: 0.5rem; margin-top: 1rem; }
+  .ladder-row { display: grid; grid-template-columns: minmax(150px, 240px) 1fr auto; align-items: center; gap: 0.65rem; font-size: 0.85rem; }
+  .ladder-label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .ladder-track { height: 12px; background: var(--surface-2); border-radius: 3px; overflow: hidden; }
+  .ladder-fill { height: 100%; background: #6b93b8; border-radius: 3px; }
+  .ladder-moe { background: #14b8a6; }
+  .ladder-val { font-variant-numeric: tabular-nums; font-weight: 600; min-width: 4.5rem; text-align: right; }
+  .oe-table { width: 100%; border-collapse: collapse; font-size: 0.83rem; }
+  .oe-table th, .oe-table td { border-bottom: 1px solid var(--border); padding: 0.45rem 0.5rem; text-align: right; font-variant-numeric: tabular-nums; }
+  .oe-table th:first-child, .oe-table td:first-child { text-align: left; }
+  .score-pill { display: inline-block; margin-left: 0.25rem; padding: 0.05rem 0.35rem; border-radius: 999px; font-size: 0.62rem; font-weight: 700; letter-spacing: 0.02em; text-transform: uppercase; vertical-align: middle; border: 1px solid var(--border); }
+  .score-pill.scope-base { color: #93c5fd; background: rgba(59, 130, 246, 0.12); }
+  .score-pill.scope-quant { color: #14b8a6; background: rgba(20, 184, 166, 0.14); }
+  .score-pill.source-independent_eval { color: #93c5fd; background: rgba(59, 130, 246, 0.12); }
+  .score-pill.source-model_card_reported { color: #fbbf24; background: rgba(251, 191, 36, 0.12); }
+  .score-pill.source-community_verified { color: #c4b5fd; background: rgba(196, 181, 253, 0.12); }
+  .family-group-row td { text-align: left !important; font-weight: 700; font-size: 0.78rem; letter-spacing: 0.03em; text-transform: uppercase; background: var(--surface-2); color: var(--text); padding: 0.45rem 0.55rem; }
+  #group-family-toggle.active { border-color: #14b8a6; color: #14b8a6; }
+</style>

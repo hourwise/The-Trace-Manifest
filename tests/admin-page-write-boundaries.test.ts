@@ -34,10 +34,12 @@ assert.equal(authorisedRoute("social-signals", "POST", "reader"), false, "reader
   assert.match(fm, /const isPublisher = Astro\.locals\.operator\?\.role === "publisher";/);
 
   const markup = source.slice(fm.length, source.indexOf("<script"));
-  assert.match(markup, /\{isPublisher && <form method="POST" class="card"/, "the submission form is publisher-only markup");
+  assert.match(markup, /\{isPublisher && <form method="POST" class="card"/, "the capture form is publisher-only markup");
   assert.match(markup, /\{s\.review_status === "pending" && isPublisher \? \(/, "approve, reject and AI Summarise are publisher-only markup");
   assert.match(markup, /\{!isPublisher && <p class="card meta" role="note" data-social-read-only>/, "readers see why the controls are absent");
-  assert.equal((markup.match(/<form method="POST"/g) ?? []).length, 3, "no other write form exists on the page");
+  assert.equal((markup.match(/<form method="POST"/g) ?? []).length, 4, "no other write form exists on the page");
+  // CONTENT-READY-03: story linking is a publisher write on reviewed material only.
+  assert.match(markup, /s\.review_status === "approved" && isPublisher && stories\.length > 0/, "story linking needs an approved signal and a publisher");
 
   // D6: the script is rendered for every role and tolerates missing controls.
   assert.equal(source.split("<script").length - 1, 1);

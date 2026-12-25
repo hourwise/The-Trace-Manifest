@@ -1,0 +1,249 @@
+---
+// Living evidence: publisher-only review of follow-up candidates and independent tests.
+import AdminLayout from "../../layouts/AdminLayout.astro";
+import { sameOriginRequest } from "../../security/origin-policy";
+import {
+  EvidenceReviewError,
+  loadEvidenceReviewData,
+  reviewFollowUpCandidate,
+  reviewPendingIndependentTest,
+  safeHttpUrl,
+  type EvidenceReviewData,
+  type FollowUpReviewAction,
+} from "../../lib/server/story-timeline";
+
+export const prerender = false;
+
+const actor = Astro.locals.operator;
+if (!actor) return new Response("Authentication required", { status: 401 });
+if (actor.role !== "publisher") return new Response("Forbidden", { status: 403 });
+const env = Astro.locals.runtime.env;
+const db = env.DB as D1Database | undefined;
+let error = "";
+let message = "";
+const recorded = Astro.url.searchParams.get("recorded") ?? "";
+if (recorded === "attach") message = "Source attached and reviewed.";
+else if (recorded === "independent_test") message = "Independent test recorded.";
+else if (recorded === "follow_up") message = "Follow-up story link recorded.";
+else if (recorded === "reject") message = "Candidate rejected; this pair will not be proposed again.";
+else if (recorded === "pending_test") message = "Pending independent test reviewed.";
+
+function formValue(form: FormData, key: string): string {
+  const value = form.get(key);
+  return typeof value === "string" ? value.trim() : "";
+}
+
+if (Astro.request.method === "POST") {
+  if (!sameOriginRequest(Astro.request, env)) {
+    return new Response("Publisher permission and same-origin confirmation required", { status: 403 });
+  }
+  if (!db) return new Response("Database unavailable", { status: 503 });
+  let form: FormData;
+  try {
+    form = await Astro.request.formData();
+  } catch {
+    return new Response("The form could not be read.", { status: 413 });
+  }
+  const action = formValue(form, "action");
+  try {
+    if (action === "review_pending_test") {
+      const decision = formValue(form, "decision") === "reject" ? "reject" : "accept";
+      await reviewPendingIndependentTest(db, actor, Number(formValue(form, "testId")), decision);
+      return Astro.redirect("/admin/evidence?recorded=pending_test", 303);
+    }
+    const allowed: FollowUpReviewAction[] = ["attach", "independent_test", "follow_up", "reject"];
+    if (!allowed.includes(action as FollowUpReviewAction)) {
+      throw new EvidenceReviewError("Choose an evidence review action.");
+    }
+    const rawTarget = formValue(form, "targetStoryId");
+    const targetStoryId = rawTarget ? Number(rawTarget) : null;
+    await reviewFollowUpCandidate(db, actor, {
+      storyId: Number(formValue(form, "storyId")),
+      feedItemId: Number(formValue(form, "feedItemId")),
+      action: action as FollowUpReviewAction,
+      url: formValue(form, "url") || null,
+      tester: formValue(form, "tester") || null,
+      hardware: formValue(form, "hardware") || null,
+      settings: formValue(form, "settings") || null,
+      result: formValue(form, "result") || null,
+      claimTested: formValue(form, "claimTested") || null,
+      supports: formValue(form, "supports") || null,
+      targetStoryId: targetStoryId !== null && Number.isFinite(targetStoryId) ? targetStoryId : null,
+      explanation: formValue(form, "explanation") || null,
+    });
+    return Astro.redirect(`/admin/evidence?recorded=${encodeURIComponent(action)}`, 303);
+  } catch (cause) {
+    Astro.response.status = 422;
+    error = cause instanceof EvidenceReviewError ? cause.message : "The evidence review could not be saved.";
+  }
+}
+
+let data: EvidenceReviewData = {
+  pendingCandidates: [],
+  pendingTests: [],
+  pendingDisputes: [],
+  storyTitles: new Map(),
+};
+if (db) {
+  try {
+    data = await loadEvidenceReviewData(db);
+  } catch (cause) {
+    Astro.response.status = 503;
+    error = cause instanceof Error ? cause.message : "The evidence review queue is unavailable.";
+  }
+} else {
+  Astro.response.status = 503;
+  error = "The evidence review queue database is unavailable.";
+}
+
+const typeLabels: Record<string, string> = {
+  same_event: "Same event",
+  own_material: "Own material (same organisation)",
+  independent_test: "Independent test",
+  follow_up_news: "Follow-up news",
+  related: "Related",
+};
+---
+
+<AdminLayout
+  title="Admin — Evidence Follow-ups"
+  description="Review follow-up candidates, independent tests and proposed evidence grade disputes."
+>
+  <div class="wrap">
+    <h1>Evidence follow-ups</h1>
+    <p class="meta">
+      Review candidates linked by an exact model name and version. Attaching, recording an independent test,
+      linking a follow-up story and rejecting are recorded with the signed-in publisher in the audit log.
+    </p>
+    <p><a href="/admin/knowledge/evidence">Evidence scores</a> · <a href="/admin/review">Review queue</a> · <a href="/admin">Admin home</a></p>
+
+    {error && <p role="alert" class="card">{error}</p>}
+    {message && <p role="status" class="card">{message}</p>}
+
+    <section style="margin-top:1.5rem;">
+      <h2>Pending candidates ({data.pendingCandidates.length})</h2>
+      {data.pendingCandidates.length === 0 ? (
+        <div class="card"><p class="meta">No unreviewed follow-up candidates.</p></div>
+      ) : (
+        <div style="display:flex;flex-direction:column;gap:1rem;">
+          {data.pendingCandidates.map((candidate) => {
+            const itemUrl = safeHttpUrl(candidate.itemUrl);
+            return (
+              <article class="card" data-evidence-candidate={`${candidate.storyId}:${candidate.itemId}`}>
+                <p class="meta" style="margin:0 0 0.35rem;">
+                  Proposed type: <strong>{typeLabels[candidate.proposedType] ?? candidate.proposedType}</strong>
+                  {candidate.storySlug && <> · <a href={`/stories/${candidate.storySlug}`}>Story #{candidate.storyId}</a></>}
+                  {!candidate.storySlug && <> · Story #{candidate.storyId}</>}
+                </p>
+                <h3 style="margin:0 0 0.25rem;font-size:1rem;">{candidate.storyTitle}</h3>
+                <p style="margin:0 0 0.25rem;">
+                  Source item #{candidate.itemId}: {itemUrl
+                    ? <a href={itemUrl} rel="noopener noreferrer">{candidate.itemTitle}</a>
+                    : candidate.itemTitle}
+                </p>
+                <p class="meta" style="margin:0 0 0.25rem;">Why it matched: {candidate.whyMatched}</p>
+                {candidate.matchedModels.length > 0 && (
+                  <p class="meta" style="margin:0 0 0.5rem;">Model: {candidate.matchedModels.join(", ")}</p>
+                )}
+
+                <form method="post" style="margin-top:0.75rem;">
+                  <input type="hidden" name="action" value="attach" />
+                  <input type="hidden" name="storyId" value={candidate.storyId} />
+                  <input type="hidden" name="feedItemId" value={candidate.itemId} />
+                  <button type="submit" class="btn">Attach as source</button>
+                </form>
+
+                <form method="post" style="margin-top:0.75rem;padding-top:0.75rem;border-top:1px solid var(--border);">
+                  <input type="hidden" name="action" value="independent_test" />
+                  <input type="hidden" name="storyId" value={candidate.storyId} />
+                  <input type="hidden" name="feedItemId" value={candidate.itemId} />
+                  <h4 style="margin:0 0 0.35rem;font-size:0.9rem;">Record as independent test</h4>
+                  <label>URL <input name="url" type="url" value={candidate.itemUrl} required maxlength="2048" /></label>
+                  <label>Tester <input name="tester" required maxlength="200" /></label>
+                  <label>Hardware (required) <input name="hardware" required maxlength="1000" /></label>
+                  <label>Settings (required) <textarea name="settings" rows="2" required maxlength="1000"></textarea></label>
+                  <label>Result (required) <textarea name="result" rows="2" required maxlength="1000"></textarea></label>
+                  <label>Claim tested <input name="claimTested" required maxlength="1000" /></label>
+                  <label>Result for the claim
+                    <select name="supports" required>
+                      <option value="supports">Supports</option>
+                      <option value="contradicts">Contradicts (raises a dispute review item, does not lower the grade automatically)</option>
+                      <option value="mixed">Mixed</option>
+                    </select>
+                  </label>
+                  <button type="submit" class="btn">Save independent test</button>
+                </form>
+
+                <form method="post" style="margin-top:0.75rem;padding-top:0.75rem;border-top:1px solid var(--border);">
+                  <input type="hidden" name="action" value="follow_up" />
+                  <input type="hidden" name="storyId" value={candidate.storyId} />
+                  <input type="hidden" name="feedItemId" value={candidate.itemId} />
+                  <h4 style="margin:0 0 0.35rem;font-size:0.9rem;">Link as follow-up story</h4>
+                  <label>Follow-up story id <span class="meta">(optional; found from the source item when left blank)</span>
+                    <input name="targetStoryId" type="number" min="1" />
+                  </label>
+                  <label>Explanation <input name="explanation" maxlength="2000" /></label>
+                  <button type="submit" class="btn">Link follow-up story</button>
+                </form>
+
+                <form method="post" style="margin-top:0.75rem;padding-top:0.75rem;border-top:1px solid var(--border);">
+                  <input type="hidden" name="action" value="reject" />
+                  <input type="hidden" name="storyId" value={candidate.storyId} />
+                  <input type="hidden" name="feedItemId" value={candidate.itemId} />
+                  <label>Rejection note <input name="explanation" maxlength="2000" /></label>
+                  <button type="submit" class="btn btn-secondary">Reject candidate</button>
+                </form>
+              </article>
+            );
+          })}
+        </div>
+      )}
+    </section>
+
+    <section style="margin-top:2rem;">
+      <h2>Pending independent tests ({data.pendingTests.length})</h2>
+      {data.pendingTests.length === 0 ? (
+        <div class="card"><p class="meta">No independent tests are waiting for review.</p></div>
+      ) : (
+        <div style="display:flex;flex-direction:column;gap:0.75rem;">
+          {data.pendingTests.map((test) => (
+            <article class="card" data-pending-test={test.id}>
+              <p class="meta" style="margin:0 0 0.25rem;">Story #{test.story_id} — {test.story_title ?? "Untitled story"}</p>
+              <p style="margin:0 0 0.25rem;"><strong>{test.tester}</strong> — claim: {test.claim_tested}</p>
+              <p class="meta" style="margin:0 0 0.25rem;">Hardware: {test.hardware} · Settings: {test.settings} · Result: {test.result} · {test.supports}</p>
+              {safeHttpUrl(test.url) && <p style="margin:0 0 0.5rem;"><a href={safeHttpUrl(test.url) ?? undefined} rel="noopener noreferrer">View test</a></p>}
+              <form method="post" style="display:inline-block;margin-right:0.5rem;">
+                <input type="hidden" name="action" value="review_pending_test" />
+                <input type="hidden" name="testId" value={test.id} />
+                <input type="hidden" name="decision" value="accept" />
+                <button type="submit" class="btn">Accept test</button>
+              </form>
+              <form method="post" style="display:inline-block;">
+                <input type="hidden" name="action" value="review_pending_test" />
+                <input type="hidden" name="testId" value={test.id} />
+                <input type="hidden" name="decision" value="reject" />
+                <button type="submit" class="btn btn-secondary">Reject test</button>
+              </form>
+            </article>
+          ))}
+        </div>
+      )}
+    </section>
+
+    <section style="margin-top:2rem;">
+      <h2>Proposed grade disputes ({data.pendingDisputes.length})</h2>
+      {data.pendingDisputes.length === 0 ? (
+        <div class="card"><p class="meta">No contradicting independent test has proposed a disputed grade.</p></div>
+      ) : (
+        <div style="display:flex;flex-direction:column;gap:0.75rem;">
+          {data.pendingDisputes.map((dispute) => (
+            <article class="card" data-pending-dispute={dispute.id}>
+              <p class="meta" style="margin:0 0 0.25rem;">Story #{dispute.target_id} · {dispute.previous_status ?? "unknown"} → {dispute.proposed_status}</p>
+              <p style="margin:0;">{dispute.reason}</p>
+            </article>
+          ))}
+        </div>
+      )}
+    </section>
+  </div>
+</AdminLayout>

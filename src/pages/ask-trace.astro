@@ -4,6 +4,8 @@ import BaseLayout from "../layouts/BaseLayout.astro";
 export const prerender = false;
 const askEnabled = Astro.locals.runtime.env.TRACE_AI_PUBLIC_ENABLED === "true";
 const suggestions = [
+  "I have an RTX 3060 12 GB — what can I run?",
+  "How do I set up Strata or Radiance?",
   "What changed in MCP security this week?",
   "What published evidence does TRACE have about coding agents?",
   "Are recent model benchmark claims independently supported?",
@@ -11,15 +13,18 @@ const suggestions = [
 ---
 
 <BaseLayout title="Ask TRACE" description="Evidence-bounded answers from reviewed, published TRACE records when the governed service is enabled.">
-  <div class="wrap" style="max-width:42rem;">
-    <h1 class="display h1">Ask TRACE</h1>
-    <p class="lead" style="margin:.5rem 0 2rem;">
-      {askEnabled
-        ? "Search reviewed, published TRACE evidence and follow the source trail."
-        : "The governed Ask TRACE service is currently disabled. No model request will be made."}
-    </p>
+  <div class="wrap ask-page" style="max-width:46rem;">
+    <header class="ask-header">
+      <p class="kicker kicker-accent">Grounded Q&amp;A &middot; retrieval over published evidence only</p>
+      <h1 class="display h1">Ask TRACE</h1>
+      <p class="lead" style="margin:.6rem 0 0;">
+        {askEnabled
+          ? "Search reviewed, published TRACE evidence and follow the source trail."
+          : "The governed Ask TRACE service is currently disabled. No model request will be made."}
+      </p>
+    </header>
 
-    <form id="ask-form" data-enabled={String(askEnabled)} autocomplete="off">
+    <form id="ask-form" data-enabled={String(askEnabled)} autocomplete="off" class="ask-form">
       <div class="field" style="min-height:56px;padding:.5rem 1rem;border-radius:var(--radius-lg);">
         <input id="question-input" maxlength="1000" disabled={!askEnabled} aria-label="Ask TRACE a question" placeholder="Ask about published AI evidence…" style="font-size:1rem;" />
         <button id="ask-submit" class="btn btn-primary" type="submit" disabled={!askEnabled}>Ask</button>
@@ -31,16 +36,36 @@ const suggestions = [
     <div id="ask-error" class="card" role="alert" style="display:none;margin-top:1.5rem;"></div>
     <article id="ask-result" class="card" style="display:none;margin-top:2rem;">
       <div style="display:flex;gap:.75rem;align-items:center;flex-wrap:wrap;"><span id="confidence-badge"></span><span id="request-id" class="meta"></span></div>
-      <div id="answer-text" class="prose" style="margin-top:1rem;"></div>
+      <div id="answer-text" class="prose" style="margin-top:1rem;white-space:pre-line;"></div>
+      <section id="hardware-compat" style="display:none;margin-top:1rem;"><h2 style="font-size:.95rem;">Hardware compatibility</h2><div id="hardware-compat-list"></div></section>
       <div id="key-points" style="margin-top:1rem;"></div>
       <section id="caveats" style="display:none;margin-top:1rem;"><h2 style="font-size:.95rem;">Caveats</h2><ul id="caveat-list"></ul></section>
       <section id="evidence" style="display:none;margin-top:1.25rem;"><h2 style="font-size:.95rem;">Published evidence</h2><ol id="citation-list"></ol><p id="freshness" class="meta"></p></section>
       <section id="disagreements" style="display:none;margin-top:1rem;"><h2 style="font-size:.95rem;">Material disagreement</h2><ul id="disagreement-list"></ul></section>
     </article>
 
-    {askEnabled && <section style="margin-top:2.5rem;"><h2 style="font-size:1rem;">Suggested questions</h2><div class="chip-row">{suggestions.map((question) => <button type="button" class="chip suggestion" data-question={question}>{question}</button>)}</div></section>}
+    {askEnabled && <section class="ask-suggested" style="margin-top:2.5rem;"><h2 style="font-size:1rem;">Suggested questions</h2><div class="chip-row">{suggestions.map((question) => <button type="button" class="chip suggestion" data-question={question}>{question}</button>)}</div></section>}
 
-    <section class="card" style="margin-top:2.5rem;background:var(--surface-2);">
+    {!askEnabled && (
+      <section class="ask-suggested" style="margin-top:2.5rem;" aria-label="Example questions">
+        <h2 style="font-size:1rem;">Questions people ask the desk</h2>
+        <p class="meta" style="margin-bottom:.6rem;">Examples of questions Ask TRACE answers from published evidence when enabled:</p>
+        <div class="chip-row">{suggestions.map((question) => <span class="chip ask-example-static" aria-hidden="true">{question}</span>)}</div>
+      </section>
+    )}
+
+    <!-- How answers stay grounded -->
+    <section class="card ask-grounding" style="margin-top:2.5rem;">
+      <h2 style="font-size:1rem;">How answers stay grounded</h2>
+      <ol class="ask-flow">
+        <li><span class="ask-flow-step kicker">01 &middot; Retrieve</span><p class="meta">Only evidence attached to explicitly reviewed and published stories can be retrieved. TRACE does not browse arbitrary URLs.</p></li>
+        <li><span class="ask-flow-step kicker">02 &middot; Answer or abstain</span><p class="meta">Inadequate evidence returns a non-answer. Confidence is calculated from source count, tier, evidence quality, disagreement and freshness—not model self-assessment.</p></li>
+        <li><span class="ask-flow-step kicker">03 &middot; Verify citations</span><p class="meta">Generated factual claims must reference supplied source and claim IDs; unknown references cause a safe non-answer.</p></li>
+      </ol>
+      <p class="meta ask-boundary">Current product boundary: every answer ships with its citation trail — published evidence, freshness, and any material disagreement.</p>
+    </section>
+
+    <section class="card" style="margin-top:1.5rem;background:var(--surface-2);">
       <h2 style="font-size:1rem;">Current product boundary</h2>
       <p class="meta">Only evidence attached to explicitly reviewed and published stories can be retrieved. TRACE does not browse arbitrary URLs.</p>
       <p class="meta">Inadequate evidence returns a non-answer. Confidence is calculated from source count, tier, evidence quality, disagreement and freshness—not model self-assessment.</p>
@@ -48,6 +73,22 @@ const suggestions = [
     </section>
   </div>
 </BaseLayout>
+
+<style>
+  .ask-header { padding-block: 2.25rem 0.5rem; }
+  .ask-header .display { margin-top: 0.6rem; }
+  .ask-form { margin-top: 1.75rem; }
+  .ask-suggested h2 { margin-bottom: 0.75rem; }
+  .ask-example-static { cursor: default; font-style: italic; }
+
+  .ask-grounding { padding: 1.4rem 1.5rem; }
+  .ask-grounding h2 { margin-bottom: 1rem; }
+  .ask-flow { list-style: none; display: grid; gap: 0.85rem; counter-reset: none; }
+  .ask-flow li { display: grid; gap: 0.25rem; padding: 0.85rem 1rem; border: 1px solid var(--border); border-left: 3px solid color-mix(in oklab, var(--accent-cyan) 65%, transparent); border-radius: var(--radius); background: var(--surface-2); }
+  .ask-flow-step { color: var(--accent-cyan); }
+  .ask-boundary { margin-top: 1rem; padding-top: 0.85rem; border-top: 1px solid var(--border); }
+</style>
+
 
 <script>
   const form = document.getElementById("ask-form") as HTMLFormElement;
@@ -57,12 +98,14 @@ const suggestions = [
   const error = document.getElementById("ask-error") as HTMLElement;
   const result = document.getElementById("ask-result") as HTMLElement;
   let submitting = false;
+  let activeHardwareContext: Record<string, unknown> | null = null;
 
   input?.addEventListener("input", () => {
     const count = document.getElementById("char-count");
     if (count) count.textContent = `${input.value.length} / 1,000`;
   });
   document.querySelectorAll(".suggestion").forEach((button) => button.addEventListener("click", () => {
+    activeHardwareContext = null;
     input.value = (button as HTMLElement).dataset.question ?? "";
     input.dispatchEvent(new Event("input"));
   }));
@@ -74,10 +117,12 @@ const suggestions = [
     submitting = true; submit.disabled = true; result.style.display = "none"; error.style.display = "none";
     status.style.display = "block"; status.textContent = "Searching eligible published evidence…";
     try {
+      const payload: Record<string, unknown> = { question };
+      if (activeHardwareContext) payload.hardwareContext = activeHardwareContext;
       const response = await fetch("/api/trace/ask", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ question }),
+        body: JSON.stringify(payload),
       });
       const data: unknown = await response.json();
       status.style.display = "none";
@@ -95,6 +140,7 @@ const suggestions = [
   });
 
   function renderAnswer(data: any): void {
+    activeHardwareContext = data?.mode === "deterministic_engram" && data?.hardwareContext ? data.hardwareContext : null;
     result.style.display = "block";
     const badge = document.getElementById("confidence-badge")!;
     const confidenceLabel = String(data.confidence ?? "insufficient_evidence").replaceAll("_", " ");
@@ -103,8 +149,15 @@ const suggestions = [
     badge.className = `badge badge-${data.confidence === "high" ? "confirmed" : data.confidence === "medium" ? "provisional" : "unverified"}`;
     document.getElementById("request-id")!.textContent = data.requestId ? `ID: ${data.requestId}` : "";
     document.getElementById("answer-text")!.textContent = data.answer ?? "No validated answer was produced.";
+    renderHardwareCompat(data);
     const points = document.getElementById("key-points")!;
-    points.replaceChildren(...listWithHeading("Key points", data.keyPoints));
+    const missingItems = Array.isArray(data.missingPrerequisites)
+      ? data.missingPrerequisites.map((item: any) => `${item.question} (${item.reason})`)
+      : (Array.isArray(data.unresolvedQuestions) ? data.unresolvedQuestions : []);
+    points.replaceChildren(
+      ...listWithHeading("Missing info to lock in verdict (reply below to add)", missingItems),
+      ...listWithHeading("Key points", data.keyPoints),
+    );
     renderList("caveats", "caveat-list", data.caveats);
     renderList("disagreements", "disagreement-list", data.disagreements?.length ? data.disagreements : data.hasMaterialDisagreement ? ["The supplied evidence includes disputed or contradictory records."] : []);
 
@@ -114,10 +167,50 @@ const suggestions = [
       evidence.style.display = "block";
       const list = document.getElementById("citation-list")!;
       list.replaceChildren(...citations.map((citation: any) => citationNode(citation)));
-      document.getElementById("freshness")!.textContent = data.freshestObservedAt
-        ? `Freshest supplied observation: ${new Date(data.freshestObservedAt).toLocaleDateString("en-GB")}.`
-        : "No observation date was available.";
+      const obsDate = data.freshestObservedAt ? new Date(data.freshestObservedAt) : null;
+      const validObsDate = obsDate && Number.isFinite(obsDate.getTime()) && obsDate.getUTCFullYear() >= 2020 ? obsDate : null;
+      document.getElementById("freshness")!.textContent = validObsDate
+        ? `Freshest supplied observation: ${validObsDate.toLocaleDateString("en-GB")}.`
+        : "";
     } else evidence.style.display = "none";
+  }
+
+  function renderHardwareCompat(data: any): void {
+    const section = document.getElementById("hardware-compat")!;
+    const container = document.getElementById("hardware-compat-list")!;
+    const recommendations = Array.isArray(data?.recommendations) ? data.recommendations : [];
+    const conditional = Array.isArray(data?.conditionalRecommendations) ? data.conditionalRecommendations : [];
+    if (data?.mode !== "deterministic_engram" || (recommendations.length === 0 && conditional.length === 0)) {
+      section.style.display = "none";
+      return;
+    }
+    const stateText: Record<string, string> = {
+      verified: "Verified",
+      documented_fallback: "Expected to work, not tested by us",
+      experimental: "Experimental",
+      unknown: "Not confirmed",
+    };
+    const lines: string[] = [];
+    for (const rec of recommendations) {
+      const state = stateText[String(rec?.state ?? "unknown")] ?? "Not confirmed";
+      const recipe = rec?.recipe;
+      const recipeText = recipe
+        ? ` Recipe for ${recipe.osLabel ?? recipe.osFamily ?? "the stated OS"} at ${recipe.contextTokens ?? rec.contextTokens} tokens.`
+        : "";
+      lines.push(`${state}: ${rec?.displayName ?? "model"} (${rec?.quantFormat ?? "quant"}, ${rec?.engineSlug ?? "engine not stored"}), ${rec?.contextTokens ?? rec?.estimate?.contextTokens ?? "?"} tokens.${recipeText}`);
+    }
+    for (const rec of conditional) {
+      const state = stateText[String(rec?.state ?? "unknown")] ?? "Not confirmed";
+      lines.push(`If you have ${rec?.requiredSystemRamGib ?? "enough"} GB of RAM — ${state}: ${rec?.displayName ?? "model"} (${rec?.quantFormat ?? "quant"}, ${rec?.engineSlug ?? "engine not stored"}).`);
+    }
+    const list = document.createElement("ul");
+    for (const line of lines) {
+      const item = document.createElement("li");
+      item.textContent = line;
+      list.appendChild(item);
+    }
+    container.replaceChildren(list);
+    section.style.display = "block";
   }
 
   function listWithHeading(heading: string, values: unknown): HTMLElement[] {

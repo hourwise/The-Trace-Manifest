@@ -1,0 +1,21 @@
+[
+  {"kind":"github","repo":"ggml-org/llama.cpp","name":"llama.cpp","url":"https://github.com/ggml-org/llama.cpp"},
+  {"kind":"github","repo":"vllm-project/vllm","name":"vLLM","url":"https://github.com/vllm-project/vllm"},
+  {"kind":"github","repo":"ollama/ollama","name":"Ollama","url":"https://github.com/ollama/ollama"},
+  {"kind":"github","repo":"StillDeadcode/radiance","name":"Radiance","url":"https://github.com/StillDeadcode/radiance"},
+  {"kind":"github","repo":"sgl-project/sglang","name":"SGLang","url":"https://github.com/sgl-project/sglang"},
+  {"kind":"github","repo":"ikawrakow/ik_llama.cpp","name":"ik_llama.cpp","url":"https://github.com/ikawrakow/ik_llama.cpp"},
+  {"kind":"github","repo":"huggingface/transformers","name":"Transformers","url":"https://github.com/huggingface/transformers"},
+  {"kind":"github","repo":"BerriAI/litellm","name":"LiteLLM","url":"https://github.com/BerriAI/litellm"},
+  {"kind":"metadata","name":"Strata","repo":"Niko1221/Strata","url":"https://github.com/Niko1221/Strata","metadata_only":true},
+  {"kind":"metadata","name":"Basalt-Ada","url":null,"metadata_only":true,"notes":"Metadata-only entry; no repository was supplied in the offline packet."},
+  {"kind":"metadata","name":"Project Maya","repo":"mw00/project-maya","url":"https://github.com/mw00/project-maya","metadata_only":true},
+  {"kind":"huggingface","repo":"unsloth","name":"unsloth","url":"https://huggingface.co/unsloth","hub":true},
+  {"kind":"huggingface","repo":"bartowski","name":"bartowski","url":"https://huggingface.co/bartowski","hub":true},
+  {"kind":"huggingface","repo":"Qwen","name":"Qwen","url":"https://huggingface.co/Qwen","hub":true},
+  {"kind":"huggingface","repo":"google","name":"google (Gemma)","url":"https://huggingface.co/google","hub":true},
+  {"kind":"huggingface","repo":"mistralai","name":"mistralai","url":"https://huggingface.co/mistralai","hub":true},
+  {"kind":"huggingface","repo":"deepseek-ai","name":"deepseek-ai","url":"https://huggingface.co/deepseek-ai","hub":true},
+  {"kind":"huggingface","repo":"mlabonne","name":"mlabonne","url":"https://huggingface.co/mlabonne","hub":true},
+  {"kind":"huggingface","repo":"huihui-ai","name":"huihui-ai","url":"https://huggingface.co/huihui-ai","hub":true}
+]

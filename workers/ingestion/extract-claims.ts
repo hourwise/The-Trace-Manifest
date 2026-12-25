@@ -5,7 +5,10 @@
 // Runs within Worker CPU limits; no external AI dependency.
 
 import type { FeedItem } from "./types";
-import { writeCanonicalClaim } from "../../src/lib/server/canonical-claim-write";
+import {
+  writeCanonicalClaim, selectedStoryGuard, storyClaimStatement, storyClaimExists, STALE_STORY_SELECTION,
+  CURRENT_CLAIM_SQL, type CanonicalClaimWriteInput,
+} from "../../src/lib/server/canonical-claim-write";
 import { generateClaimRelationshipProposals } from "../../src/lib/server/claim-relationship-proposals";
 import type {
   ExtractedClaim,
@@ -461,184 +464,7 @@ export async function runClaimExtraction(
        LIMIT 50`
     ).all<FeedItem & { source_tier: string; source_treatment: string }>();
 
-    // Membership is persisted before any canonical processing. This is the
-    // durable answer to which exact bounded population this run selected.
-    await persistSelectedItems(db, runId, results);
-    const runItems = await db.prepare(
-      "SELECT id, feed_item_id FROM claim_extraction_run_items WHERE run_id = ? ORDER BY ordinal ASC",
-    ).bind(runId).all<{ id: number; feed_item_id: number }>();
-    const runItemIds = new Map(
-      (runItems.results ?? []).map((row) => [Number(row.feed_item_id), Number(row.id)]),
-    );
-
-    const total = results.length;
-    let processed = 0;
-
-    for (const row of results) {
-    const item: FeedItem = {
-      id: row.id,
-      source_id: row.source_id,
-      external_id: row.external_id,
-      url: row.url,
-      url_hash: row.url_hash,
-      title: row.title,
-      summary: row.summary,
-      content_excerpt: row.content_excerpt,
-      author: row.author,
-      published_at: row.published_at,
-      fetched_at: row.fetched_at,
-      raw_metadata: row.raw_metadata,
-      ingestion_status: row.ingestion_status,
-      duplicate_of: row.duplicate_of,
-      created_at: row.created_at,
-    };
-      const runItemId = runItemIds.get(item.id);
-      if (runItemId === undefined) throw new Error(`Missing extraction ledger membership for feed item ${item.id}`);
-
-      let stageId: number | null = null;
-      let extractedClaimCount = 0;
-      let newAssertionCount = 0;
-      let canonicalWriteSuccessCount = 0;
-      let failureCode: string | null = null;
-      let failureMessage: string | null = null;
-      let outcome: "extracted" | "no_claims" | "failed" = "failed";
-
-      try {
-
-        // Use effective cluster ID (cached, creates placeholder for unclustered items)
-        let clusterId: number | null = null;
-        try {
-          const clusterRow = await db.prepare(
-            "SELECT cluster_id FROM story_cluster_members WHERE feed_item_id = ? LIMIT 1"
-          ).bind(item.id).first<{ cluster_id: number }>();
-          clusterId = clusterRow?.cluster_id ?? null;
-        } catch { /* unclustered — handled below */ }
-
-        // Skip DB call if we already have the placeholder cached and clusterId is null
-        const effectiveClusterId = clusterId != null ? clusterId : (_placeholderClusterId ?? await ensureClusterId(db, null, item.id));
-
-        // Extract claims. This remains the pure deterministic rule engine.
-        const claims = extractClaimsFromItem(
-          item,
-          row.source_tier ?? "C",
-          row.source_treatment ?? "",
-        );
-        extractedClaimCount = claims.length;
-
-        if (claims.length === 0) {
-          // Mark as processed even if no claims found
-          stageId = await recordPipelineStage(db, item.id, "claim_extracted", "completed",
-            `No claims extracted — item content too short or no patterns matched`);
-          outcome = "no_claims";
-        } else {
-          // Store claims and source assertions in the canonical graph. Legacy
-          // claims/claim_evidence are frozen by KC-05G and must never receive new
-          // writes.
-          let hadFailure = false;
-          for (let effectOrdinal = 0; effectOrdinal < claims.length; effectOrdinal++) {
-            const claim = claims[effectOrdinal];
-            try {
-              const materiality = claim.severity === "extraordinary"
-                ? "critical" : claim.severity === "high" ? "high"
-                  : claim.severity === "low" ? "low" : "standard";
-              const written = await writeCanonicalClaim(db, {
-                feedItemId: item.id,
-                clusterId: effectiveClusterId,
-                sourceId: row.source_id,
-                sourceUrl: item.url,
-                sourceUrlHash: item.url_hash,
-                title: item.title,
-                author: item.author,
-                publishedAt: item.published_at,
-                content: item.content_excerpt ?? item.summary,
-                claimText: claim.claimText,
-                claimClass: claim.claimClass,
-                claimDomain: claim.claimDomain,
-                materiality,
-                confidence: claim.confidenceScore,
-                extractionMethod: "rule_based",
-                extractionVersion: ALGORITHM_VERSION,
-              });
-              await recordExtractionEffect(db, {
-                runId,
-                runItemId,
-                feedItemId: item.id,
-                effectOrdinal,
-                claimText: claim.claimText,
-                claimClass: claim.claimClass,
-                claimDomain: claim.claimDomain,
-                attemptOutcome: written.inserted ? "inserted" : "reused",
-                sourceDocumentId: written.sourceDocumentId,
-                sourceDocumentVersionId: written.sourceDocumentVersionId,
-                canonicalClaimId: written.canonicalClaimId,
-                assertionId: written.assertionId,
-                canonicalClaimInserted: written.canonicalClaimInserted,
-                assertionInserted: written.inserted,
-                storyClaimInserted: written.storyClaimInserted,
-                failureCode: null,
-                failureMessage: null,
-              });
-              if (written.inserted) {
-                newAssertionCount++;
-              }
-              canonicalWriteSuccessCount++;
-            } catch (error: unknown) {
-              if (error instanceof ExtractionLedgerWriteError) throw error;
-              hadFailure = true;
-              failureCode ??= "canonical_write_failed";
-              failureMessage ??= boundedExtractionError(error);
-              await recordExtractionEffect(db, {
-                runId,
-                runItemId,
-                feedItemId: item.id,
-                effectOrdinal,
-                claimText: claim.claimText,
-                claimClass: claim.claimClass,
-                claimDomain: claim.claimDomain,
-                attemptOutcome: "failed",
-                sourceDocumentId: null,
-                sourceDocumentVersionId: null,
-                canonicalClaimId: null,
-                assertionId: null,
-                canonicalClaimInserted: null,
-                assertionInserted: null,
-                storyClaimInserted: null,
-                failureCode: "canonical_write_failed",
-                failureMessage: boundedExtractionError(error),
-              });
-              stageId = await recordPipelineStage(db, item.id, "claim_extracted", "failed",
-                `Claim insert failed: ${boundedExtractionError(error, 200)}`);
-            }
-          }
-          outcome = hadFailure ? "failed" : "extracted";
-          if (!hadFailure) {
-            stageId = await recordPipelineStage(db, item.id, "claim_extracted", "completed",
-              `${claims.length} claims extracted, ${canonicalWriteSuccessCount} canonical writer calls`);
-          }
-        }
-      } catch (error: unknown) {
-        if (error instanceof ExtractionLedgerWriteError) throw error;
-        failureCode ??= "extraction_failed";
-        failureMessage ??= boundedExtractionError(error);
-        stageId = await recordPipelineStage(db, item.id, "claim_extracted", "failed",
-          `Claim extraction failed: ${boundedExtractionError(error, 200)}`);
-        outcome = "failed";
-      }
-
-      await updateExtractionRunItem(db, {
-        runItemId,
-        outcome,
-        pipelineStageId: stageId,
-        extractedClaimCount,
-        newAssertionCount,
-        canonicalWriteSuccessCount,
-        failureCode,
-        failureMessage,
-      });
-      await refreshExtractionRunCounters(db, runId, false);
-    processed++;
-    onProgress?.(processed, total);
-  }
+    await extractSelectedRows(db, runId, results, null, onProgress);
 
     const summary = await refreshExtractionRunCounters(db, runId, true);
     return {
@@ -667,6 +493,599 @@ export async function runClaimExtraction(
     }
     throw error;
   }
+}
+
+// ============================================================
+// Story-targeted extraction — a publisher runs the same deterministic
+// extraction for the explicitly selected story cluster only. Unlike the
+// queue runner, it includes the story's raw items (such as P4 Desk
+// promotions) and has no age window, but it never changes ingestion status
+// and never touches items outside the story.
+//
+// Extraction is complete per feed item (its claim_extracted stage); linkage is
+// per story (story_claims). A feed item shared with a story extracted earlier
+// is not extracted again: its existing claims are linked to this story.
+// ============================================================
+export const CLUSTER_EXTRACTION_MEMBER_LIMIT = 10;
+const CLUSTER_EXTRACTABLE_STATUSES = ["raw", "classified", "clustered", "published"];
+/** writeCanonicalClaim keeps at most 20 claims per item; one lookahead row. */
+const ITEM_CLAIM_LOOKUP_LIMIT = 21;
+
+export type ClusterExtractionEligibility =
+  | "eligible"                // extraction has not completed for this item
+  | "link_pending"            // extracted earlier; some claims are not linked to this story
+  | "linked"                  // extracted earlier; every claim is linked to this story
+  | "no_claims_found"         // extraction completed and found no claims
+  | "no_current_claims"       // extracted claims exist, but all are corrected, superseded or retired
+  | "missing_source_content"
+  | "ineligible_status";
+
+export interface ClusterExtractionMember {
+  feedItemId: number;
+  title: string;
+  url: string;
+  ingestionStatus: string;
+  eligibility: ClusterExtractionEligibility;
+  /** The previous claim_extracted stage, if any: completed, failed, ... */
+  previousStage: string | null;
+  /** Current rule claims already extracted from this item, and how many link to this story. */
+  existingClaimCount: number;
+  linkedClaimCount: number;
+  /** Extracted claims that are no longer current and are never linked. */
+  inactiveClaimCount: number;
+}
+
+export interface ClusterExtractionPlan {
+  clusterId: number;
+  clusterTitle: string;
+  publicationStatus: string;
+  members: ClusterExtractionMember[];
+  /** Items the run would extract or link. */
+  eligibleCount: number;
+}
+
+export interface ClusterExtractionItemResult {
+  feedItemId: number;
+  outcome: "extracted" | "no_claims" | "failed";
+  extractedClaimCount: number;
+  newAssertionCount: number;
+  storyLinksCreated: number;
+  inactiveClaimsSkipped: number;
+  failureCode: string | null;
+}
+
+export interface ClusterExtractionResult {
+  plan: ClusterExtractionPlan;
+  run: (ClaimExtractionResult & { storyLinksCreated: number; inactiveClaimsSkipped: number }) | null;
+  items: ClusterExtractionItemResult[];
+}
+
+/** What a refused run had committed. Counts exist only when they were
+ *  verified from the durable ledger; otherwise accounting is unavailable and
+ *  earlier writes may have committed. Never read an unavailable value as zero. */
+export type ClusterExtractionCommitted =
+  | { status: "verified"; runId: string; newAssertionCount: number; reusedClaimCount: number; storyLinksCreated: number; completedItemCount: number }
+  | { status: "unavailable"; runId: string };
+
+export const CLAIM_INACTIVE = "claim_inactive";
+const CLAIM_INACTIVE_MESSAGE = "The canonical claim is corrected, superseded or retired; it was not linked to this story.";
+const SELECTION_STALE_MESSAGE = "Refused: the story was withdrawn or superseded, or the item was unlinked, before this write.";
+
+export class ClusterExtractionError extends Error {
+  /** For a refusal during a run: what had already committed, from durable records. */
+  committed?: ClusterExtractionCommitted;
+  constructor(
+    readonly code: "cluster_not_found" | "cluster_retired" | "cluster_too_large" | "selection_stale",
+    readonly status: number,
+  ) {
+    super(code);
+    this.name = "ClusterExtractionError";
+  }
+}
+
+function isStaleStorySelection(error: unknown): boolean {
+  return String(error instanceof Error ? error.message : error).includes(STALE_STORY_SELECTION)
+    || /malformed JSON/i.test(String(error instanceof Error ? error.message : error));
+}
+
+interface ItemClaim {
+  id: string;
+  current: number;
+  materiality: CanonicalClaimWriteInput["materiality"];
+  canonical_text: string;
+  claim_class: string;
+  claim_domain: string;
+  assertion_id: string | null;
+  source_document_version_id: string | null;
+  source_document_id: string | null;
+  linked: number;
+}
+type PlannedRow = SelectedExtractionRow & { previous_stage: string | null };
+
+/** Canonical claim ids written for a feed item share the prefix
+ *  `feed-canonical-claim-<id>-`; a primary-key range reads exactly them. */
+function itemClaimRange(feedItemId: number): [string, string] {
+  return [`feed-canonical-claim-${feedItemId}-`, `feed-canonical-claim-${feedItemId}.`];
+}
+
+async function loadClusterExtraction(
+  db: D1Database,
+  clusterId: number,
+): Promise<{ plan: ClusterExtractionPlan; extractRows: SelectedExtractionRow[]; linkRows: Array<{ row: PlannedRow; claims: ItemClaim[] }> }> {
+  const cluster = await db.prepare(
+    "SELECT id, title, publication_status FROM story_clusters WHERE id = ?",
+  ).bind(clusterId).first<{ id: number; title: string; publication_status: string }>();
+  if (!cluster) throw new ClusterExtractionError("cluster_not_found", 404);
+  if (["withdrawn", "superseded"].includes(cluster.publication_status)) {
+    throw new ClusterExtractionError("cluster_retired", 409);
+  }
+  // At most limit+1 member ids, read only from the (cluster_id, feed_item_id)
+  // primary-key index: no sort and no content before the size check.
+  const { results: membership } = await db.prepare(
+    "SELECT feed_item_id FROM story_cluster_members WHERE cluster_id = ? LIMIT ?",
+  ).bind(clusterId, CLUSTER_EXTRACTION_MEMBER_LIMIT + 1).all<{ feed_item_id: number }>();
+  if (membership.length > CLUSTER_EXTRACTION_MEMBER_LIMIT) throw new ClusterExtractionError("cluster_too_large", 409);
+
+  let rows: PlannedRow[] = [];
+  if (membership.length > 0) {
+    const { results } = await db.prepare(`
+      SELECT fi.*, s.tier AS source_tier, s.treatment AS source_treatment, scm.is_primary AS member_primary,
+             (SELECT ps.status FROM pipeline_stages ps
+               WHERE ps.feed_item_id = fi.id AND ps.stage = 'claim_extracted'
+               ORDER BY ps.id DESC LIMIT 1) AS previous_stage
+      FROM feed_items fi
+      JOIN sources s ON s.id = fi.source_id
+      JOIN story_cluster_members scm ON scm.cluster_id = ? AND scm.feed_item_id = fi.id
+      WHERE fi.id IN (${membership.map(() => "?").join(",")})
+    `).bind(clusterId, ...membership.map((member) => member.feed_item_id)).all<PlannedRow & { member_primary: number }>();
+    // The accepted population is at most ten rows, ordered here: primary first, then id.
+    rows = results.sort((a, b) => Number(b.member_primary) - Number(a.member_primary) || a.id - b.id);
+  }
+
+  const extractRows: SelectedExtractionRow[] = [];
+  const linkRows: Array<{ row: PlannedRow; claims: ItemClaim[] }> = [];
+  const members: ClusterExtractionMember[] = [];
+  for (const row of rows) {
+    let claims: ItemClaim[] = [];
+    if (row.previous_stage === "completed") {
+      const [from, to] = itemClaimRange(row.id);
+      claims = (await db.prepare(`
+        SELECT cc.id, cc.materiality, cc.canonical_text, cc.claim_class, cc.claim_domain,
+               (cc.${CURRENT_CLAIM_SQL}) AS current,
+               ca.id AS assertion_id, ca.source_document_version_id, v.source_document_id,
+               EXISTS (SELECT 1 FROM story_claims sc
+                        WHERE sc.story_cluster_id = ? AND sc.canonical_claim_id = cc.id) AS linked
+        FROM canonical_claims cc
+        LEFT JOIN claim_assertions ca ON ca.id = 'feed-claim-assertion-' || substr(cc.id, 22)
+        LEFT JOIN source_document_versions v ON v.id = ca.source_document_version_id
+        WHERE cc.id >= ? AND cc.id < ?
+        ORDER BY cc.id LIMIT ?
+      `).bind(clusterId, from, to, ITEM_CLAIM_LOOKUP_LIMIT).all<ItemClaim>()).results ?? [];
+    }
+    const inactive = claims.filter((claim) => Number(claim.current) !== 1).length;
+    claims = claims.filter((claim) => Number(claim.current) === 1);
+    const linked = claims.filter((claim) => Number(claim.linked) === 1).length;
+    const eligibility: ClusterExtractionEligibility =
+      !CLUSTER_EXTRACTABLE_STATUSES.includes(row.ingestion_status) ? "ineligible_status"
+        : row.previous_stage === "completed"
+          ? claims.length === 0 ? inactive > 0 ? "no_current_claims" : "no_claims_found"
+            : linked < claims.length ? "link_pending" : "linked"
+          : !(row.summary?.trim() || row.content_excerpt?.trim()) ? "missing_source_content"
+            : "eligible";
+    if (eligibility === "eligible") extractRows.push(row);
+    if (eligibility === "link_pending") linkRows.push({ row, claims: claims.filter((claim) => Number(claim.linked) !== 1) });
+    members.push({
+      feedItemId: row.id,
+      title: row.title,
+      url: row.url,
+      ingestionStatus: row.ingestion_status,
+      eligibility,
+      previousStage: row.previous_stage,
+      existingClaimCount: claims.length,
+      linkedClaimCount: linked,
+      inactiveClaimCount: inactive,
+    });
+  }
+  return {
+    plan: {
+      clusterId: cluster.id,
+      clusterTitle: cluster.title,
+      publicationStatus: cluster.publication_status,
+      members,
+      eligibleCount: extractRows.length + linkRows.length,
+    },
+    extractRows,
+    linkRows,
+  };
+}
+
+/** Read-only: what a story-targeted extraction would process, and why not. */
+export async function planClusterClaimExtraction(db: D1Database, clusterId: number): Promise<ClusterExtractionPlan> {
+  return (await loadClusterExtraction(db, clusterId)).plan;
+}
+
+/** Links an already-extracted item's missing claims to the selected story in
+ *  one guarded batch, and records the reuse in the run ledger. The item's
+ *  claim_extracted stage is already complete and is not touched. */
+async function linkExtractedItem(
+  db: D1Database,
+  runId: string,
+  runItemId: number,
+  clusterId: number,
+  row: PlannedRow,
+  claims: ItemClaim[],
+): Promise<void> {
+  let results: D1Result[];
+  try {
+    // Each link is also conditional on the claim still being current.
+    results = await db.batch([
+      selectedStoryGuard(db, clusterId, row.id),
+      ...claims.map((claim) => storyClaimStatement(db, clusterId, claim.id, claim.materiality, row.id, true)),
+    ]);
+  } catch (error: unknown) {
+    if (!isStaleStorySelection(error)) throw error;
+    // The whole link batch rolled back: nothing for this item committed.
+    await updateExtractionRunItem(db, {
+      runItemId, outcome: "failed", pipelineStageId: null, extractedClaimCount: claims.length,
+      newAssertionCount: 0, canonicalWriteSuccessCount: 0,
+      failureCode: "selection_stale", failureMessage: SELECTION_STALE_MESSAGE,
+    });
+    throw new ClusterExtractionError("selection_stale", 409);
+  }
+  for (const [ordinal, claim] of claims.entries()) {
+    const inserted = Number(results[ordinal + 1]?.meta?.changes ?? 0) > 0;
+    const refused = !inserted && !await storyClaimExists(db, clusterId, claim.id);
+    await recordExtractionEffect(db, {
+      runId,
+      runItemId,
+      feedItemId: row.id,
+      effectOrdinal: ordinal,
+      claimText: claim.canonical_text,
+      claimClass: claim.claim_class,
+      claimDomain: claim.claim_domain,
+      attemptOutcome: "reused",
+      sourceDocumentId: claim.source_document_id,
+      sourceDocumentVersionId: claim.source_document_version_id,
+      canonicalClaimId: claim.id,
+      assertionId: claim.assertion_id,
+      canonicalClaimInserted: false,
+      assertionInserted: false,
+      storyClaimInserted: inserted,
+      failureCode: refused ? CLAIM_INACTIVE : null,
+      failureMessage: refused ? CLAIM_INACTIVE_MESSAGE : null,
+    });
+  }
+  await updateExtractionRunItem(db, {
+    runItemId,
+    outcome: "extracted",
+    pipelineStageId: null,
+    extractedClaimCount: claims.length,
+    newAssertionCount: 0,
+    canonicalWriteSuccessCount: claims.length,
+    failureCode: null,
+    failureMessage: null,
+  });
+}
+
+/** Extracts the story's unextracted items and links already-extracted ones,
+ *  mapping every claim to this story. Each story link is written under a guard
+ *  that the story is current and still contains the item; a stale selection
+ *  stops the run (409) with nothing written for that item. With nothing to do
+ *  it records no run and writes nothing, so a repeated request is a no-op. */
+export async function runClusterClaimExtraction(
+  db: D1Database,
+  clusterId: number,
+  options: ClaimExtractionRunOptions,
+): Promise<ClusterExtractionResult> {
+  const { plan, extractRows, linkRows } = await loadClusterExtraction(db, clusterId);
+  if (extractRows.length === 0 && linkRows.length === 0) return { plan, run: null, items: [] };
+
+  const runId = crypto.randomUUID();
+  let runCreated = false;
+  try {
+    await createExtractionRun(db, runId, options);
+    runCreated = true;
+    await extractSelectedRows(db, runId, extractRows, clusterId);
+    if (linkRows.length > 0) {
+      await db.batch(linkRows.map(({ row }, index) => db.prepare(`
+        INSERT INTO claim_extraction_run_items (run_id, feed_item_id, ordinal) VALUES (?, ?, ?)
+      `).bind(runId, row.id, extractRows.length + index)));
+      for (const { row, claims } of linkRows) {
+        const runItem = await db.prepare(
+          "SELECT id FROM claim_extraction_run_items WHERE run_id = ? AND feed_item_id = ?",
+        ).bind(runId, row.id).first<{ id: number }>();
+        if (!runItem) throw new Error(`Missing extraction ledger membership for feed item ${row.id}`);
+        await linkExtractedItem(db, runId, Number(runItem.id), clusterId, row, claims);
+      }
+    }
+    const summary = await refreshExtractionRunCounters(db, runId, true);
+    const { results } = await db.prepare(`
+      SELECT i.feed_item_id, i.outcome, i.extracted_claim_count, i.new_assertion_count, i.failure_code,
+             (SELECT COUNT(*) FROM claim_extraction_run_effects e
+               WHERE e.run_item_id = i.id AND e.story_claim_inserted = 1) AS story_links_created,
+             (SELECT COUNT(*) FROM claim_extraction_run_effects e
+               WHERE e.run_item_id = i.id AND e.failure_code = '${CLAIM_INACTIVE}') AS inactive_claims_skipped
+      FROM claim_extraction_run_items i WHERE i.run_id = ? ORDER BY i.ordinal ASC
+    `).bind(runId).all<{
+      feed_item_id: number; outcome: ClusterExtractionItemResult["outcome"];
+      extracted_claim_count: number; new_assertion_count: number; failure_code: string | null;
+      story_links_created: number; inactive_claims_skipped: number;
+    }>();
+    const items = (results ?? []).map((row) => ({
+      feedItemId: Number(row.feed_item_id),
+      outcome: row.outcome,
+      extractedClaimCount: Number(row.extracted_claim_count),
+      newAssertionCount: Number(row.new_assertion_count),
+      storyLinksCreated: Number(row.story_links_created),
+      inactiveClaimsSkipped: Number(row.inactive_claims_skipped),
+      failureCode: row.failure_code,
+    }));
+    return {
+      plan,
+      run: {
+        runId,
+        requestId: options.requestId ?? null,
+        runStatus: summary.status,
+        processed: summary.processed_count,
+        claimsExtracted: summary.new_assertion_count,
+        evidenceCreated: summary.canonical_write_success_count,
+        selectedCount: summary.selected_count,
+        processedCount: summary.processed_count,
+        noClaimCount: summary.no_claim_count,
+        failedCount: summary.failed_count,
+        extractedClaimCount: summary.extracted_claim_count,
+        newAssertionCount: summary.new_assertion_count,
+        canonicalWriteSuccessCount: summary.canonical_write_success_count,
+        storyLinksCreated: items.reduce((total, item) => total + item.storyLinksCreated, 0),
+        inactiveClaimsSkipped: items.reduce((total, item) => total + item.inactiveClaimsSkipped, 0),
+      },
+      items,
+    };
+  } catch (error: unknown) {
+    if (runCreated) {
+      if (error instanceof ClusterExtractionError) {
+        // Earlier batches stay committed: refresh the run's counters from the
+        // durable item and effect records and report what committed. Until
+        // that succeeds, accounting is explicitly unavailable, not zero.
+        error.committed = { status: "unavailable", runId };
+        try {
+          await refreshExtractionRunCounters(db, runId, false);
+          const committed = await db.prepare(`
+            SELECT COALESCE(SUM(assertion_inserted = 1), 0) AS new_assertions,
+                   COALESCE(SUM(attempt_outcome = 'reused'), 0) AS reused,
+                   COALESCE(SUM(story_claim_inserted = 1), 0) AS links,
+                   (SELECT COUNT(*) FROM claim_extraction_run_items WHERE run_id = ? AND outcome IN ('extracted', 'no_claims')) AS completed
+            FROM claim_extraction_run_effects WHERE run_id = ?
+          `).bind(runId, runId).first<{ new_assertions: number; reused: number; links: number; completed: number }>();
+          const counts = committed
+            ? [committed.new_assertions, committed.reused, committed.links, committed.completed].map(Number)
+            : [];
+          if (counts.length === 4 && counts.every((value) => Number.isInteger(value) && value >= 0)) {
+            const [newAssertionCount, reusedClaimCount, storyLinksCreated, completedItemCount] = counts;
+            error.committed = { status: "verified", runId, newAssertionCount, reusedClaimCount, storyLinksCreated, completedItemCount };
+          }
+        } catch { /* accounting stays unavailable; the refusal itself is still reported */ }
+      }
+      try { await markExtractionRunFailed(db, runId, error); } catch { /* see runClaimExtraction */ }
+    }
+    throw error;
+  }
+}
+
+type SelectedExtractionRow = FeedItem & { source_tier: string; source_treatment: string };
+
+/** Records the run membership, then extracts each selected item in order. A
+ *  fixed cluster maps every claim to that story; without one, each item's
+ *  first membership (or the placeholder) is used, as the queue runner always has. */
+async function extractSelectedRows(
+  db: D1Database,
+  runId: string,
+  results: SelectedExtractionRow[],
+  fixedClusterId: number | null,
+  onProgress?: (processed: number, total: number) => void,
+): Promise<void> {
+  // Membership is persisted before any canonical processing. This is the
+  // durable answer to which exact bounded population this run selected.
+  await persistSelectedItems(db, runId, results);
+  const runItems = await db.prepare(
+    "SELECT id, feed_item_id FROM claim_extraction_run_items WHERE run_id = ? ORDER BY ordinal ASC",
+  ).bind(runId).all<{ id: number; feed_item_id: number }>();
+  const runItemIds = new Map(
+    (runItems.results ?? []).map((row) => [Number(row.feed_item_id), Number(row.id)]),
+  );
+
+  const total = results.length;
+  let processed = 0;
+
+  for (const row of results) {
+  const item: FeedItem = {
+    id: row.id,
+    source_id: row.source_id,
+    external_id: row.external_id,
+    url: row.url,
+    url_hash: row.url_hash,
+    title: row.title,
+    summary: row.summary,
+    content_excerpt: row.content_excerpt,
+    author: row.author,
+    published_at: row.published_at,
+    fetched_at: row.fetched_at,
+    raw_metadata: row.raw_metadata,
+    ingestion_status: row.ingestion_status,
+    duplicate_of: row.duplicate_of,
+    created_at: row.created_at,
+  };
+    const runItemId = runItemIds.get(item.id);
+    if (runItemId === undefined) throw new Error(`Missing extraction ledger membership for feed item ${item.id}`);
+
+    let stageId: number | null = null;
+    let extractedClaimCount = 0;
+    let newAssertionCount = 0;
+    let canonicalWriteSuccessCount = 0;
+    let failureCode: string | null = null;
+    let failureMessage: string | null = null;
+    let outcome: "extracted" | "no_claims" | "failed" = "failed";
+
+    try {
+
+      // Use effective cluster ID (cached, creates placeholder for unclustered items)
+      let clusterId: number | null = fixedClusterId;
+      if (clusterId == null) try {
+        const clusterRow = await db.prepare(
+          "SELECT cluster_id FROM story_cluster_members WHERE feed_item_id = ? LIMIT 1"
+        ).bind(item.id).first<{ cluster_id: number }>();
+        clusterId = clusterRow?.cluster_id ?? null;
+      } catch { /* unclustered — handled below */ }
+
+      // Skip DB call if we already have the placeholder cached and clusterId is null
+      const effectiveClusterId = clusterId != null ? clusterId : (_placeholderClusterId ?? await ensureClusterId(db, null, item.id));
+
+      // Extract claims. This remains the pure deterministic rule engine.
+      const claims = extractClaimsFromItem(
+        item,
+        row.source_tier ?? "C",
+        row.source_treatment ?? "",
+      );
+      extractedClaimCount = claims.length;
+
+      if (claims.length === 0) {
+        // Mark as processed even if no claims found
+        stageId = await recordPipelineStage(db, item.id, "claim_extracted", "completed",
+          `No claims extracted — item content too short or no patterns matched`);
+        outcome = "no_claims";
+      } else {
+        // Store claims and source assertions in the canonical graph. Legacy
+        // claims/claim_evidence are frozen by KC-05G and must never receive new
+        // writes.
+        let hadFailure = false;
+        for (let effectOrdinal = 0; effectOrdinal < claims.length; effectOrdinal++) {
+          const claim = claims[effectOrdinal];
+          try {
+            const materiality = claim.severity === "extraordinary"
+              ? "critical" : claim.severity === "high" ? "high"
+                : claim.severity === "low" ? "low" : "standard";
+            const written = await writeCanonicalClaim(db, {
+              feedItemId: item.id,
+              clusterId: effectiveClusterId,
+              sourceId: row.source_id,
+              sourceUrl: item.url,
+              sourceUrlHash: item.url_hash,
+              title: item.title,
+              author: item.author,
+              publishedAt: item.published_at,
+              content: item.content_excerpt ?? item.summary,
+              claimText: claim.claimText,
+              claimClass: claim.claimClass,
+              claimDomain: claim.claimDomain,
+              materiality,
+              confidence: claim.confidenceScore,
+              extractionMethod: "rule_based",
+              extractionVersion: ALGORITHM_VERSION,
+              selectedStory: fixedClusterId != null,
+            });
+            await recordExtractionEffect(db, {
+              runId,
+              runItemId,
+              feedItemId: item.id,
+              effectOrdinal,
+              claimText: claim.claimText,
+              claimClass: claim.claimClass,
+              claimDomain: claim.claimDomain,
+              attemptOutcome: written.inserted ? "inserted" : "reused",
+              sourceDocumentId: written.sourceDocumentId,
+              sourceDocumentVersionId: written.sourceDocumentVersionId,
+              canonicalClaimId: written.canonicalClaimId,
+              assertionId: written.assertionId,
+              canonicalClaimInserted: written.canonicalClaimInserted,
+              assertionInserted: written.inserted,
+              storyClaimInserted: written.storyClaimInserted,
+              failureCode: written.storyClaimRefused ? CLAIM_INACTIVE : null,
+              failureMessage: written.storyClaimRefused ? CLAIM_INACTIVE_MESSAGE : null,
+            });
+            if (written.inserted) {
+              newAssertionCount++;
+            }
+            canonicalWriteSuccessCount++;
+          } catch (error: unknown) {
+            if (error instanceof ExtractionLedgerWriteError) throw error;
+            if (fixedClusterId != null && isStaleStorySelection(error)) {
+              // Only the refused batch rolled back. Earlier claims of this item
+              // committed: record the refusal and finalise the item as failed
+              // with what actually committed, never as completed.
+              await recordExtractionEffect(db, {
+                runId, runItemId, feedItemId: item.id, effectOrdinal,
+                claimText: claim.claimText, claimClass: claim.claimClass, claimDomain: claim.claimDomain,
+                attemptOutcome: "failed", sourceDocumentId: null, sourceDocumentVersionId: null,
+                canonicalClaimId: null, assertionId: null, canonicalClaimInserted: null,
+                assertionInserted: null, storyClaimInserted: null,
+                failureCode: "selection_stale", failureMessage: SELECTION_STALE_MESSAGE,
+              });
+              if (canonicalWriteSuccessCount > 0) {
+                stageId = await recordPipelineStage(db, item.id, "claim_extracted", "failed",
+                  `Stopped after ${canonicalWriteSuccessCount} of ${claims.length} claims: the story selection changed`);
+              }
+              await updateExtractionRunItem(db, {
+                runItemId, outcome: "failed", pipelineStageId: stageId, extractedClaimCount,
+                newAssertionCount, canonicalWriteSuccessCount,
+                failureCode: "selection_stale", failureMessage: SELECTION_STALE_MESSAGE,
+              });
+              throw new ClusterExtractionError("selection_stale", 409);
+            }
+            hadFailure = true;
+            failureCode ??= "canonical_write_failed";
+            failureMessage ??= boundedExtractionError(error);
+            await recordExtractionEffect(db, {
+              runId,
+              runItemId,
+              feedItemId: item.id,
+              effectOrdinal,
+              claimText: claim.claimText,
+              claimClass: claim.claimClass,
+              claimDomain: claim.claimDomain,
+              attemptOutcome: "failed",
+              sourceDocumentId: null,
+              sourceDocumentVersionId: null,
+              canonicalClaimId: null,
+              assertionId: null,
+              canonicalClaimInserted: null,
+              assertionInserted: null,
+              storyClaimInserted: null,
+              failureCode: "canonical_write_failed",
+              failureMessage: boundedExtractionError(error),
+            });
+            stageId = await recordPipelineStage(db, item.id, "claim_extracted", "failed",
+              `Claim insert failed: ${boundedExtractionError(error, 200)}`);
+          }
+        }
+        outcome = hadFailure ? "failed" : "extracted";
+        if (!hadFailure) {
+          stageId = await recordPipelineStage(db, item.id, "claim_extracted", "completed",
+            `${claims.length} claims extracted, ${canonicalWriteSuccessCount} canonical writer calls`);
+        }
+      }
+    } catch (error: unknown) {
+      if (error instanceof ExtractionLedgerWriteError || error instanceof ClusterExtractionError) throw error;
+      failureCode ??= "extraction_failed";
+      failureMessage ??= boundedExtractionError(error);
+      stageId = await recordPipelineStage(db, item.id, "claim_extracted", "failed",
+        `Claim extraction failed: ${boundedExtractionError(error, 200)}`);
+      outcome = "failed";
+    }
+
+    await updateExtractionRunItem(db, {
+      runItemId,
+      outcome,
+      pipelineStageId: stageId,
+      extractedClaimCount,
+      newAssertionCount,
+      canonicalWriteSuccessCount,
+      failureCode,
+      failureMessage,
+    });
+    await refreshExtractionRunCounters(db, runId, false);
+  processed++;
+  onProgress?.(processed, total);
+}
 }
 
 interface ExtractionRunRow {

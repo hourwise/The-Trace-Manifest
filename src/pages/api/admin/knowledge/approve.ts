@@ -1,10 +1,13 @@
 // ADR 0017: Knowledge document approval endpoint.
-// Publisher-only. Approves a draft knowledge document for Ask TRACE retrieval.
+// Publisher-only. Approves a knowledge document submitted for review
+// (status needs_review) for Ask TRACE retrieval. CONTENT-READY-02A: a plain
+// draft, or any other state, is refused; the review state and the reviewed
+// evidence are re-checked inside the same batch as the write.
 
 import type { APIRoute } from "astro";
 import { authenticateAccessRequest, type AccessEnvironment } from "../../../../security/access-auth";
 import { sameOriginRequest, type OriginPolicyEnvironment } from "../../../../security/origin-policy";
-import { evaluateKnowledgeApproval } from "../../../../lib/server/knowledge-approval";
+import { evaluateKnowledgeApproval, knowledgeEvidenceGuardStatement, materialSectionKeys } from "../../../../lib/server/knowledge-approval";
 
 export const prerender = false;
 
@@ -37,9 +40,9 @@ export const PATCH: APIRoute = async ({ request, locals }) => {
 
   // Validate the document exists and is in a valid state
   const doc = await db
-    .prepare("SELECT id, status, canonical_question, direct_answer FROM knowledge_documents WHERE id = ?")
+    .prepare("SELECT id, status, canonical_question, direct_answer, document_json FROM knowledge_documents WHERE id = ?")
     .bind(docId)
-    .first<{ id: string; status: string; canonical_question: string; direct_answer: string | null }>();
+    .first<{ id: string; status: string; canonical_question: string; direct_answer: string | null; document_json: string }>();
 
   if (!doc) {
     return Response.json({ error: "Knowledge document not found." }, { status: 404 });
@@ -47,6 +50,14 @@ export const PATCH: APIRoute = async ({ request, locals }) => {
 
   if (doc.status === "approved") {
     return Response.json({ error: "Document is already approved.", id: doc.id }, { status: 409 });
+  }
+
+  if (doc.status !== "needs_review") {
+    return Response.json({
+      error: `Only a document submitted for review can be approved (this document is ${doc.status}). Submit it for review first.`,
+      code: "knowledge_not_submitted",
+      status: doc.status,
+    }, { status: 409 });
   }
 
   if (!doc.direct_answer || doc.direct_answer.trim().length < 10) {
@@ -68,29 +79,34 @@ export const PATCH: APIRoute = async ({ request, locals }) => {
   const visibility = body.visibility === "public_guide" ? "public_guide" : "public_knowledge";
 
   try {
-    await db
-      .prepare(
+    // One batch: the state guard and the evidence guard abort it (json() of a
+    // non-JSON marker raises) if the document left review or its evidence
+    // stopped qualifying after the checks above.
+    await db.batch([
+      db.prepare(`SELECT json(CASE WHEN EXISTS (
+          SELECT 1 FROM knowledge_documents WHERE id = ? AND status = 'needs_review' AND document_json = ?
+        ) THEN '{}' ELSE 'knowledge_not_submitted' END)`).bind(docId, doc.document_json),
+      knowledgeEvidenceGuardStatement(db, docId, materialSectionKeys(doc.document_json)),
+      db.prepare(
         `UPDATE knowledge_documents SET
          status = 'approved',
          visibility = ?,
          approved_by = ?,
          approved_at = datetime('now'),
          updated_at = datetime('now')
-         WHERE id = ?`,
-      )
-      .bind(visibility, identity.email, docId)
-      .run();
-
-    await db.prepare(`
-      INSERT INTO admin_audit_log
-        (event_id, operator_email, operator_role, action, target_type, target_id,
-         request_id, outcome, detail_code)
-      VALUES (?, ?, 'publisher', 'approve_knowledge_document', 'knowledge_document',
-              ?, ?, 'succeeded', ?)
-    `).bind(
-      crypto.randomUUID(), identity.email, docId, crypto.randomUUID(),
-      `visibility=${visibility};materialClaims=${evidenceGate.materialClaimCount}`,
-    ).run();
+         WHERE id = ? AND status = 'needs_review'`,
+      ).bind(visibility, identity.email, docId),
+      db.prepare(`
+        INSERT INTO admin_audit_log
+          (event_id, operator_email, operator_role, action, target_type, target_id,
+           request_id, outcome, detail_code)
+        VALUES (?, ?, 'publisher', 'approve_knowledge_document', 'knowledge_document',
+                ?, ?, 'succeeded', ?)
+      `).bind(
+        crypto.randomUUID(), identity.email, docId, crypto.randomUUID(),
+        `visibility=${visibility};materialClaims=${evidenceGate.materialClaimCount}`,
+      ),
+    ]);
 
     return Response.json({
       success: true,
@@ -101,6 +117,12 @@ export const PATCH: APIRoute = async ({ request, locals }) => {
       message: `Knowledge document approved as ${visibility}. It is now retrievable by Ask TRACE.`,
     });
   } catch (err) {
+    if (err instanceof Error && /knowledge_not_submitted|knowledge_evidence_changed|malformed JSON/i.test(err.message)) {
+      return Response.json({
+        error: "The document or its evidence changed during approval. Reload and review it again.",
+        code: "knowledge_changed_during_approval",
+      }, { status: 409 });
+    }
     console.error("knowledge_document approve failed:", err);
     return Response.json({
       error: "Failed to approve knowledge document.",

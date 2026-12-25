@@ -1,0 +1,374 @@
+---
+import AdminLayout from "../../layouts/AdminLayout.astro";
+import StoryImage from "../../components/StoryImage.astro";
+import { NO_IMAGE, normalizeImageUrl } from "../../lib/server/preview-image";
+import {
+  STORY_TOPICS,
+  classifyStoryTopic,
+  cleanEditorialText,
+  editorialHeadline,
+  evidenceStatusForSourceClass,
+  resolveStorySource,
+  sha256Hex,
+  type StorySourceProfile,
+  type StoryTopic,
+} from "../../lib/server/knowledge-import";
+import {
+  EDITORIAL_CORRECTION_BY,
+  buildPublishedStoryGuardStatements,
+  buildStorySlug,
+  validatePublicationCopy,
+} from "../../lib/server/published-story-guard";
+
+export const prerender = false;
+
+const db = Astro.locals.runtime.env.DB as D1Database;
+const actor = Astro.locals.operator;
+const isPublisher = actor?.role === "publisher";
+
+let flashMessage = "";
+let flashError = "";
+
+function makeSlug(headline: string, id: number): string {
+  return buildStorySlug(headline, id);
+}
+
+function splitCleanTitle(rawTitle: string, rawSummary: string | null): { headline: string; summary: string } {
+  const lines = String(rawTitle || "").split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  const headline = (editorialHeadline(lines[0] || "Untitled Story") || "Untitled Story").slice(0, 180);
+  const extra = lines.slice(1).filter((l) => !/^Category:\s/i.test(l)).join(" ").trim();
+  const cleaned = cleanEditorialText(rawSummary || "");
+  const cleanSummary = cleaned.length >= 20 && !cleaned.startsWith("TRACE-KNOW-")
+    ? cleaned
+    : (cleanEditorialText(extra).length >= 20 ? cleanEditorialText(extra) : `${headline}.`);
+  return { headline, summary: cleanSummary.slice(0, 1200) };
+}
+
+if (Astro.request.method === "POST") {
+  if (!isPublisher || !actor?.email) {
+    flashError = "Publisher access is required.";
+  } else {
+    try {
+      const form = await Astro.request.formData();
+      const action = String(form.get("action") ?? "").trim();
+      const clusterId = Number(form.get("clusterId") ?? 0);
+      if (!Number.isSafeInteger(clusterId) || clusterId < 1) {
+        throw new Error("Invalid story ID.");
+      }
+
+      if (action === "archive") {
+        const existingArchive = await db.prepare(
+          "SELECT id, publication_status, is_published FROM story_clusters WHERE id = ?",
+        ).bind(clusterId).first<any>();
+        const archiveStatement = db.prepare(
+          "UPDATE story_clusters SET publication_status = 'withdrawn', is_published = 0, reviewed_by = ?, reviewed_at = datetime('now'), updated_at = datetime('now') WHERE id = ?",
+        ).bind(actor.email, clusterId);
+        const archiveLog = db.prepare(`
+          INSERT INTO corrections (cluster_id, correction_type, previous_statement, updated_statement, reason, corrected_by, published)
+          SELECT id, 'other', 'Story status: Published.', 'Story status: Withdrawn.', 'Story withdrawn by an editor.', ?, 1
+          FROM story_clusters WHERE id = ? AND publication_status = 'published'
+        `).bind(EDITORIAL_CORRECTION_BY, clusterId);
+        const archiveStatements = buildPublishedStoryGuardStatements(
+          db,
+          existingArchive ?? { id: clusterId },
+          {},
+          archiveStatement,
+          { correctedBy: EDITORIAL_CORRECTION_BY, reason: "Story withdrawn by an editor." },
+        );
+        await db.batch([archiveLog, ...archiveStatements]);
+        return Astro.redirect("/admin/publish?done=archived", 303);
+      }
+
+      if (action === "publish") {
+        const existing = await db.prepare(
+          "SELECT id, title, slug, canonical_url, topic, evidence_status, source_class, publication_status, is_published, summary, editorial_analysis, why_it_matters, headline_image_url FROM story_clusters WHERE id = ?",
+        ).bind(clusterId).first<any>();
+        if (!existing) throw new Error("Story not found.");
+
+        const split = splitCleanTitle(existing.title, existing.summary);
+        const headline = (editorialHeadline(String(form.get("headline") ?? "").trim() || split.headline) || split.headline || "Untitled Story").slice(0, 180);
+        const summary = cleanEditorialText(String(form.get("summary") ?? "").trim() || split.summary).slice(0, 1200) || `${headline}.`;
+        const analysis = cleanEditorialText(String(form.get("analysis") ?? "").trim() || (existing.editorial_analysis || ""));
+        const whyItMatters = cleanEditorialText(String(form.get("whyItMatters") ?? "").trim() || (existing.why_it_matters || summary.slice(0, 240)));
+        // Preview image: a saved row without the field keeps its image (one-click publish
+        // sends no field); an edited form sends the field, blank clears it and "No image" keeps it off for good.
+        const rawImage = form.has("imageUrl") ? String(form.get("imageUrl") ?? "").trim() : null;
+        const removeImage = String(form.get("removeImage") ?? "") === "1";
+        let headlineImageUrl: string | null = typeof existing.headline_image_url === "string" && existing.headline_image_url.trim() !== ""
+          ? existing.headline_image_url.trim()
+          : null;
+        if (removeImage) {
+          headlineImageUrl = NO_IMAGE;
+        } else if (rawImage !== null) {
+          headlineImageUrl = rawImage ? normalizeImageUrl(rawImage) : existing.headline_image_url === NO_IMAGE ? NO_IMAGE : null;
+          if (rawImage && !headlineImageUrl) {
+            throw new Error("The preview image address is not valid. Use a full web address, or choose No image.");
+          }
+        }
+        const existingSlug = typeof existing.slug === "string" ? existing.slug.trim() : "";
+        const slug = existingSlug && !existingSlug.startsWith("draft-") ? existingSlug : makeSlug(headline, clusterId);
+        const fallbackUrl = existing.canonical_url || `https://thetracemanifest.com/stories/${slug}`;
+        const members = (await db.prepare(`
+          SELECT f.id, f.url, f.source_id
+            FROM story_cluster_members m JOIN feed_items f ON f.id = m.feed_item_id
+           WHERE m.cluster_id = ? ORDER BY m.is_primary DESC, f.id
+        `).bind(clusterId).all<{ id: number; url: string; source_id: number }>()).results;
+        const sourceUrl = [existing.canonical_url, ...members.map((member) => member.url)]
+          .find((candidate) => typeof candidate === "string" && candidate.trim() !== "" && /^https?:\/\//i.test(candidate.trim()));
+        const publicationGate = validatePublicationCopy({
+          title: headline,
+          summary,
+          sourceUrl: sourceUrl ?? null,
+          editorialAnalysis: analysis,
+          whyItMatters,
+        });
+        if (!publicationGate.ok) {
+          throw new Error(publicationGate.errors.join(" "));
+        }
+
+        // Resolve from the story/member URLs, never from a numeric default.
+        // If a legacy canonical URL is malformed, a valid member URL is safer.
+        const sourceCandidates = [existing.canonical_url, ...members.map((member) => member.url), fallbackUrl].filter(Boolean);
+        let resolvedSource: { id: number; profile: StorySourceProfile } | null = null;
+        for (const candidate of sourceCandidates) {
+          try {
+            resolvedSource = await resolveStorySource(db, String(candidate));
+            break;
+          } catch { /* try the next real source URL */ }
+        }
+        if (!resolvedSource) throw new Error("Publisher source could not be resolved from the story URL.");
+        const profile = resolvedSource.profile;
+        const requestedTopic = String(existing.topic || "").trim().toLowerCase();
+        const topic = requestedTopic && requestedTopic !== "general" && (STORY_TOPICS as readonly string[]).includes(requestedTopic)
+          ? requestedTopic as StoryTopic
+          : classifyStoryTopic({ title: headline, summary, url: existing.canonical_url || members[0]?.url || fallbackUrl });
+        const rawEv = String(existing.evidence_status || "").toLowerCase();
+        const safeEvidence = (!rawEv || ["unverified", "outdated", "superseded"].includes(rawEv))
+          ? (profile.sourceClass === "trace_internal" ? "community_reported" : evidenceStatusForSourceClass(profile.sourceClass))
+          : rawEv;
+
+        const storyUpdate = db.prepare(`
+            UPDATE story_clusters
+               SET title = ?,
+                   slug = ?,
+                   summary = ?,
+                   topic = ?,
+                   source_class = ?,
+                   editorial_analysis = ?,
+                   why_it_matters = ?,
+                   evidence_status = ?,
+                   headline_image_url = ?,
+                   publication_status = 'published',
+                   is_published = 1,
+                   needs_human_review = 0,
+                   reviewed_by = ?,
+                   reviewed_at = datetime('now'),
+                   published_at = COALESCE(published_at, datetime('now')),
+                   updated_at = datetime('now')
+             WHERE id = ?
+          `).bind(headline, slug, summary, topic, profile.sourceClass, analysis || null, whyItMatters || null, safeEvidence, headlineImageUrl, actor.email, clusterId);
+        const stmts: D1PreparedStatement[] = buildPublishedStoryGuardStatements(
+          db,
+          existing,
+          {
+            title: headline,
+            slug,
+            summary,
+            editorial_analysis: analysis || null,
+            why_it_matters: whyItMatters || null,
+            evidence_status: safeEvidence,
+            canonical_url: existing.canonical_url,
+            source_class: profile.sourceClass,
+          },
+          storyUpdate,
+          { correctedBy: EDITORIAL_CORRECTION_BY, reason: "Story text updated by an editor." },
+        );
+
+        if (members.length > 0) {
+          for (const member of members) {
+            try {
+              const memberSource = member.url === String(existing.canonical_url || members[0]?.url || fallbackUrl)
+                ? resolvedSource
+                : await resolveStorySource(db, member.url);
+              if (memberSource && member.source_id !== memberSource.id) {
+                stmts.push(db.prepare("UPDATE feed_items SET source_id = ? WHERE id = ?").bind(memberSource.id, member.id));
+              }
+            } catch { /* retain an unrelated member; the primary source is already resolved */ }
+          }
+          stmts.push(
+            db.prepare(`
+              UPDATE feed_items
+                 SET ingestion_status = 'published'
+               WHERE id IN (SELECT feed_item_id FROM story_cluster_members WHERE cluster_id = ?)
+            `).bind(clusterId),
+          );
+        } else {
+          const urlHash = await sha256Hex(fallbackUrl);
+          stmts.push(
+            db.prepare(`
+              INSERT OR IGNORE INTO feed_items
+                (url, url_hash, title, summary, content_excerpt, source_id, ingestion_status, fetched_at, published_at)
+              VALUES (?, ?, ?, ?, ?, ?, 'published', datetime('now'), datetime('now'))
+            `).bind(fallbackUrl, urlHash, headline, summary, summary, resolvedSource.id),
+            db.prepare(`
+              INSERT OR IGNORE INTO story_cluster_members (cluster_id, feed_item_id, is_primary)
+              SELECT ?, id, 1 FROM feed_items WHERE url_hash = ? LIMIT 1
+            `).bind(clusterId, urlHash),
+          );
+        }
+
+        await db.batch(stmts);
+        return Astro.redirect(`/admin/publish?done=published&slug=${encodeURIComponent(slug)}`, 303);
+      }
+    } catch (err) {
+      flashError = err instanceof Error ? err.message : "Action failed.";
+    }
+  }
+}
+
+const doneParam = Astro.url.searchParams.get("done");
+const slugParam = Astro.url.searchParams.get("slug");
+if (doneParam === "published") {
+  flashMessage = slugParam
+    ? `Published live! View at /stories/${slugParam}`
+    : "Story published live to the front page!";
+} else if (doneParam === "archived") {
+  flashMessage = "Story archived and removed from the Morning Desk.";
+}
+
+const showAllDrafts = Astro.url.searchParams.get("scope") === "all";
+const queueSql = showAllDrafts
+  ? `SELECT id, title, canonical_url, topic, evidence_status, publication_status, summary, editorial_analysis, why_it_matters, headline_image_url, full_assessment_md, published_at, created_at
+       FROM story_clusters
+      WHERE publication_status IN ('review', 'draft')
+        AND title NOT LIKE 'TRACE-KNOW-%'
+      ORDER BY CASE WHEN publication_status = 'review' THEN 0 ELSE 1 END, COALESCE(published_at, created_at) DESC
+      LIMIT 300`
+  : `SELECT id, title, canonical_url, topic, evidence_status, publication_status, summary, editorial_analysis, why_it_matters, headline_image_url, full_assessment_md, published_at, created_at
+       FROM story_clusters
+      WHERE publication_status = 'review'
+        AND title NOT LIKE 'TRACE-KNOW-%'
+      ORDER BY COALESCE(published_at, created_at) DESC
+      LIMIT 300`;
+
+const rawStories = (await db.prepare(queueSql).all<any>()).results;
+const stories = rawStories.map((s) => {
+  const clean = splitCleanTitle(s.title, s.summary);
+  return {
+    ...s,
+    headline: clean.headline,
+    cleanSummary: clean.summary,
+  };
+});
+---
+
+<AdminLayout title="Morning Desk — 1-Click Publish" description="Review pre-triaged stories and publish live or archive in a single click.">
+  <div style="max-width:56rem;">
+    <div style="display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap;gap:0.75rem;">
+      <div>
+        <p class="kicker kicker-accent" style="margin:0;">1-Click Publishing Flow</p>
+        <h1 class="display h2" style="margin:0.25rem 0 0;">Morning Desk ({stories.length})</h1>
+      </div>
+      <div style="display:flex;gap:0.6rem;align-items:center;">
+        <a href="/admin/publish" class={`btn ${!showAllDrafts ? "btn-primary" : ""}`} style="font-size:0.82rem;padding:0.4rem 0.75rem;">Ready to Publish</a>
+        <a href="/admin/publish?scope=all" class={`btn ${showAllDrafts ? "btn-primary" : ""}`} style="font-size:0.82rem;padding:0.4rem 0.75rem;">Include Older Drafts</a>
+      </div>
+    </div>
+    <p class="meta" style="margin-top:0.4rem;">
+      Nightly acquisition handles feeds, Engram catalogue updates, summaries, and deduping automatically. Your only job here: click <strong>Publish Live</strong> or <strong>Archive / Skip</strong>.
+    </p>
+
+    {flashMessage && (
+      <div class="card" style="margin-top:1rem;padding:0.85rem 1rem;border-left:3px solid #14b8a6;background:rgba(20,184,166,0.1);">
+        <strong>{flashMessage}</strong>
+        {slugParam && <a href={`/stories/${slugParam}`} target="_blank" rel="noopener noreferrer" style="margin-left:0.6rem;">Open live story &nearr;</a>}
+      </div>
+    )}
+    {flashError && (
+      <div class="card" style="margin-top:1rem;padding:0.85rem 1rem;border-left:3px solid #ef4444;background:rgba(239,68,68,0.1);">
+        <strong>{flashError}</strong>
+      </div>
+    )}
+
+    {stories.length === 0 ? (
+      <div class="card" style="margin-top:1.5rem;padding:1.5rem;">
+        <p class="meta" style="margin:0;">All caught up! No pending stories waiting in the Morning Desk.</p>
+      </div>
+    ) : (
+      <div style="display:grid;gap:1rem;margin-top:1.25rem;">
+        {stories.map((s) => (
+          <article class="card" style="padding:1.15rem;">
+            <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:0.75rem;flex-wrap:wrap;">
+              <div style="flex:1;min-width:260px;">
+                <div style="display:flex;gap:0.45rem;flex-wrap:wrap;align-items:center;margin-bottom:0.35rem;">
+                  <span class="badge">{s.topic || "ai"}</span>
+                  <span class="badge">{String(s.evidence_status || "community_reported").replace(/_/g, " ")}</span>
+                  <span class="meta" style="font-size:0.78rem;">#{s.id} &middot; {String(s.published_at || s.created_at || "").slice(0, 10)}</span>
+                </div>
+                <h2 style="margin:0;font-size:1.1rem;line-height:1.35;">{s.headline}</h2>
+                <p class="meta" style="margin:0.45rem 0 0;font-size:0.88rem;line-height:1.5;color:var(--text);opacity:0.9;">{s.cleanSummary}</p>
+                {s.editorial_analysis && (
+                  <div class="meta" style="margin:0.55rem 0 0;font-size:0.85rem;line-height:1.55;white-space:pre-line;">
+                    <strong style="color:var(--accent-amber, #f59e0b);">TRACE Analysis:</strong><br />{s.editorial_analysis}
+                  </div>
+                )}
+                {s.full_assessment_md && (
+                  <details style="margin-top:0.5rem;">
+                    <summary class="meta" style="cursor:pointer;font-size:0.78rem;color:var(--accent-cyan, #38bdf8);">View full 17-point TRACE Evidence Dossier (archived under Evidence)</summary>
+                    <pre style="margin-top:0.5rem;padding:0.75rem;border-radius:var(--radius);background:var(--surface-2);border:1px solid var(--border);white-space:pre-wrap;font-family:inherit;font-size:0.8rem;line-height:1.5;max-height:360px;overflow-y:auto;">{s.full_assessment_md}</pre>
+                  </details>
+                )}
+                {s.canonical_url && (
+                  <p class="meta" style="margin:0.4rem 0 0;font-size:0.8rem;">
+                    <a href={s.canonical_url} target="_blank" rel="noopener noreferrer">{s.canonical_url} &nearr;</a>
+                  </p>
+                )}
+              </div>
+              <div style="display:flex;flex-direction:column;gap:0.5rem;min-width:140px;">
+                <form method="post" action="/admin/publish">
+                  <input type="hidden" name="clusterId" value={s.id} />
+                  <input type="hidden" name="action" value="publish" />
+                  <button type="submit" class="btn btn-primary" style="width:100%;">✓ Publish Live</button>
+                </form>
+                <form method="post" action="/admin/publish">
+                  <input type="hidden" name="clusterId" value={s.id} />
+                  <input type="hidden" name="action" value="archive" />
+                  <button type="submit" class="btn" style="width:100%;">✕ Archive / Skip</button>
+                </form>
+              </div>
+            </div>
+
+            <details style="margin-top:0.7rem;">
+              <summary class="meta" style="cursor:pointer;font-size:0.8rem;">Edit headline, summary, or analysis before publishing</summary>
+              <form method="post" action="/admin/publish" style="display:grid;gap:0.6rem;margin-top:0.65rem;">
+                <input type="hidden" name="clusterId" value={s.id} />
+                <input type="hidden" name="action" value="publish" />
+                <input name="headline" value={s.headline} style="width:100%;padding:0.5rem;border-radius:var(--radius);border:1px solid var(--border);background:var(--surface-2);color:var(--text);" />
+                <textarea name="summary" rows="3" style="width:100%;padding:0.5rem;border-radius:var(--radius);border:1px solid var(--border);background:var(--surface-2);color:var(--text);">{s.cleanSummary}</textarea>
+                <textarea name="analysis" rows="2" placeholder="Optional TRACE analysis…" style="width:100%;padding:0.5rem;border-radius:var(--radius);border:1px solid var(--border);background:var(--surface-2);color:var(--text);">{s.editorial_analysis ?? ""}</textarea>
+                <div style="display:flex;gap:0.9rem;align-items:flex-start;flex-wrap:wrap;">
+                  <div style="width:200px;flex:none;">
+                    {s.headline_image_url && s.headline_image_url !== NO_IMAGE
+                      ? <StoryImage src={s.headline_image_url} pageUrl={s.canonical_url} variant="thumb" />
+                      : <p class="meta" style="margin:0;font-size:0.78rem;">No preview image for this story yet.</p>}
+                  </div>
+                  <div style="flex:1;min-width:200px;display:grid;gap:0.4rem;">
+                    <label class="meta" style="font-size:0.8rem;">Preview image address
+                      <input name="imageUrl" value={s.headline_image_url === NO_IMAGE ? "" : s.headline_image_url ?? ""} placeholder="https://…" style="width:100%;padding:0.5rem;border-radius:var(--radius);border:1px solid var(--border);background:var(--surface-2);color:var(--text);margin-top:0.25rem;" />
+                    </label>
+                    <label class="meta" style="font-size:0.8rem;display:flex;gap:0.4rem;align-items:center;">
+                      <input type="checkbox" name="removeImage" value="1" checked={s.headline_image_url === NO_IMAGE} /> No image
+                    </label>
+                  </div>
+                </div>
+                <div>
+                  <button type="submit" class="btn btn-primary">Save &amp; Publish Live</button>
+                </div>
+              </form>
+            </details>
+          </article>
+        ))}
+      </div>
+    )}
+  </div>
+</AdminLayout>

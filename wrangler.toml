@@ -29,18 +29,21 @@ database_id = "1625036a-ffe2-4103-bf9d-086bae150561"
 
 [env.production.vars]
 TRACE_ENVIRONMENT = "production"
-TRACE_ALLOWED_ORIGINS = "https://thetracemanifest.com"
-# Public Ask TRACE stays off until V1.2: Production has no answer-eligible
-# evidence yet (KNOWLEDGE-10). The page renders its "currently disabled" state.
-TRACE_AI_PUBLIC_ENABLED = "false"
+TRACE_ALLOWED_ORIGINS = "https://thetracemanifest.com,https://www.thetracemanifest.com,https://thetracemanifest.uk,https://www.thetracemanifest.uk"
+TRACE_AI_PUBLIC_ENABLED = "true"
 TRACE_AI_EDITORIAL_ENABLED = "true"
 TRACE_AI_SCHEDULED_ENABLED = "false"
 TRACE_AI_GLOBAL_KILL_SWITCH = "false"
 TRACE_INGESTION_WORKER_URL = "https://trace-manifest-ingestion.philgeran.workers.dev"
-TRACE_AI_FLASH_INPUT_USD_PER_MILLION = "1"
-TRACE_AI_FLASH_OUTPUT_USD_PER_MILLION = "5"
-TRACE_AI_PRO_INPUT_USD_PER_MILLION = "2"
-TRACE_AI_PRO_OUTPUT_USD_PER_MILLION = "10"
+TRACE_AI_PROVIDER = "openrouter"
+OPENROUTER_MODEL = "qwen/qwen3.7-flash"
+TRACE_AI_FLASH_INPUT_USD_PER_MILLION = "0.03"
+TRACE_AI_FLASH_OUTPUT_USD_PER_MILLION = "0.13"
+TRACE_AI_PRO_INPUT_USD_PER_MILLION = "0.03"
+TRACE_AI_PRO_OUTPUT_USD_PER_MILLION = "0.13"
+TRACE_AI_DAILY_PUBLIC_BUDGET_USD = "0.25"
+TRACE_AI_MONTHLY_PUBLIC_BUDGET_USD = "4.50"
+TRACE_AI_DAILY_QUESTIONS = "10"
 TRACE_AI_EDITORIAL_DAILY_BUDGET_USD = "0.50"
 
 # Server-only secrets configured with `wrangler pages secret put`:

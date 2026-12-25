@@ -1,3 +1,5 @@
+import {candidateUrlIdentity,hasCandidateIdentityIndex} from '../../src/lib/server/candidate-identity';
+import {hasSocialPostIdentity,socialPostIdentity,type SocialPlatform} from '../../src/lib/server/social-capture';
 // The Trace Manifest — Ingestion Worker
 // Cloudflare Worker for scheduled source fetching, dedup, and metadata storage
 // Phase 2: Source Registry and Ingestion
@@ -14,7 +16,10 @@ import { deduplicateURL, hashURL, type ExistingFeedItem } from "./dedup";
 import { runClassification } from "./classify";
 import { runCrossSourceMatching } from "./cross-source-match";
 import { runClustering } from "./cluster";
-import { runClaimExtraction, detectClaimConflicts } from "./extract-claims";
+import {
+  runClaimExtraction, detectClaimConflicts,
+  planClusterClaimExtraction, runClusterClaimExtraction, ClusterExtractionError,
+} from "./extract-claims";
 import { recordClusterCorrection, recordClaimCorrection, listPublishedCorrections, validateCorrectionInput } from "./corrections";
 import { runModelDataExtraction, seedModelData } from "./model-data";
 import {
@@ -26,6 +31,9 @@ import {
 } from "./publish";
 import type { Source, FetchedFeedItem } from "./types";
 import { verifyInternalRequestSignature } from "../../src/security/internal-signature";
+import { handleNewsImportRequest } from "../../src/lib/server/news-import/worker";
+import {handleIdentityRequest} from '../../src/lib/server/identity-maintenance/worker';
+import type {IdentityEnvironment} from '../../src/lib/server/identity-maintenance/contract';
 import type { OperatorRole } from "../../src/security/access-auth";
 import { isReviewQueueScope, REVIEW_QUEUE_DEFAULT_LIMITS, REVIEW_QUEUE_MAX_LIMIT, type ReviewQueueScope } from "../../src/lib/review-queue-contract";
 import { listReviewQueueClusters } from "../../src/lib/server/review-queue";
@@ -42,9 +50,20 @@ import {
 import { admitAndQueueFeedCapture, admitAndQueueManualCapture, admitAndQueueKnowledgeDocumentCapture } from "./knowledge-capture-queue";
 import { consumeKnowledgeCaptureBatch } from "./knowledge-capture-consumer";
 import { recalculateEvidenceScores, recalculateExpiredEvidence } from "../../src/lib/server/evidence-recalculation";
+import {
+  EDITORIAL_CORRECTION_BY,
+  EVIDENCE_POLICY_CORRECTION_BY,
+  buildPublishedStoryGuardStatements,
+} from "../../src/lib/server/published-story-guard";
 import { reconcileKnowledgeIndexOperations } from "./knowledge-reconciliation";
 import { indexKnowledgeEmbeddings } from "./knowledge-embedding-index";
 import { runKc11GH } from "./kc-11g-h";
+import {
+  acquireCronLease,
+  completeCronLease,
+  cronJobId,
+  type CronLeaseHandle,
+} from "./cron-lease";
 import {
   approveFreshnessReview,
   EvidenceFreshnessReviewError,
@@ -99,11 +118,11 @@ const READ_ADMIN_ROUTES = new Set([
   "/admin/sources", "/admin/sources/health", "/admin/jobs", "/admin/cron-runs",
   "/admin/corrections", "/admin/published-stories", "/admin/clusters", "/admin/cluster-sources", "/admin/cluster-evidence",
   "/admin/assertion-governance-history", "/admin/candidates", "/admin/social-signals", "/admin/related-items",
-  "/admin/extraction-runs", "/admin/extraction-run",
+  "/admin/extraction-runs", "/admin/extraction-run", "/admin/extract-cluster-claims",
 ]);
 const WRITE_ADMIN_ROUTES = new Set([
   "/admin/ingest", "/admin/classify", "/admin/dedup", "/admin/cluster",
-  "/admin/extract-claims", "/admin/detect-conflicts", "/admin/correct",
+  "/admin/extract-claims", "/admin/extract-cluster-claims", "/admin/detect-conflicts", "/admin/correct",
   "/admin/seed-models", "/admin/extract-model-data", "/admin/publish-story",
   "/admin/withdraw-story", "/admin/publish-briefing", "/admin/archive-cluster",
   "/admin/approve-evidence-status",
@@ -193,7 +212,7 @@ async function readBoundedAdminBody(request: Request, maximumBytes = MAX_ADMIN_B
   return new TextDecoder().decode(body);
 }
 
-export interface Env {
+export interface Env extends IdentityEnvironment {
   DB: D1Database;
   RAW_STORE: R2Bucket;
   /** KC-09B Preview-only Workers AI binding; production remains unbound. */
@@ -202,6 +221,11 @@ export interface Env {
   KNOWLEDGE_VECTOR_INDEX?: VectorizeIndex;
   KNOWLEDGE_PROCESSING_QUEUE?: Queue;
   TRACE_ENVIRONMENT?: string;
+  TRACE_NEWS_IMPORT_ENABLED?: string;
+  TRACE_NEWS_IMPORT_BUNDLE_SHA256?: string;
+  TRACE_NEWS_IMPORT_WRITE_LIMIT?: string;
+  TRACE_NEWS_IMPORT_FROM_UTC?: string;
+  TRACE_NEWS_IMPORT_UNTIL_UTC?: string;
   TRACE_INTERNAL_SERVICE_SECRET: string;
   GITHUB_TOKEN?: string;
 }
@@ -210,7 +234,16 @@ export default {
   // Cron trigger handler — scheduled fetching
   async scheduled(event: ScheduledEvent, env: Env, ctx: ExecutionContext) {
     const cron = event.cron;
-    const cronRunId = await cronRunStart(env, cron);
+    if (!cronJobId(cron)) {
+      console.warn(JSON.stringify({ stage: "scheduler_lease", outcome: "unknown_cron" }));
+      return;
+    }
+
+    const cronRun = await cronRunStart(env, cron);
+    if (!cronRun) {
+      console.warn(JSON.stringify({ stage: "scheduler_lease", outcome: "same_job_active", cron }));
+      return;
+    }
     let ingestionSummary: IngestSummary | undefined;
 
     try {
@@ -245,13 +278,13 @@ export default {
       }
       await cronRunComplete(
         env,
-        cronRunId,
+        cronRun,
         ingestionSummary?.failed ? "failed" : "completed",
         ingestionSummary?.failed ? "One or more source jobs failed." : undefined,
         ingestionSummary,
       );
     } catch (error: any) {
-      await cronRunComplete(env, cronRunId, "failed", redactError(error));
+      await cronRunComplete(env, cronRun, "failed", redactError(error));
       throw error;
     }
   },
@@ -264,6 +297,11 @@ export default {
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(request.url);
     const path = url.pathname;
+
+    // This bounded, gated path consumes its nonce with the import batch. It
+    // must precede the legacy proxy's separate nonce/audit writes.
+    if (path === "/admin/news-import") return handleNewsImportRequest(request, env);
+    if (path === '/admin/identity-maintenance') return handleIdentityRequest(request,env);
 
     if (path.startsWith("/admin/")) {
       const maximumBodyBytes = path === "/admin/knowledge/backfill/snapshot"
@@ -362,30 +400,23 @@ async function recordAdminAuditWithRetry(
 // ============================================================
 // Cron audit
 // ============================================================
-async function cronRunStart(env: Env, cron: string): Promise<number> {
-  const { meta } = await env.DB.prepare(
-    "INSERT INTO cron_runs (cron_expression, status) VALUES (?, 'running')"
-  ).bind(cron).run();
-  return meta.last_row_id;
+async function cronRunStart(env: Env, cron: string): Promise<CronLeaseHandle | null> {
+  return acquireCronLease(env.DB, cron);
 }
 
-async function cronRunComplete(env: Env, runId: number, status: string, error?: string, summary?: IngestSummary) {
+async function cronRunComplete(env: Env, cronRun: CronLeaseHandle, status: "completed" | "failed", error?: string, summary?: IngestSummary) {
   const detail = summary
     ? `${summary.sourcesAttempted} sources attempted, ${summary.succeeded} succeeded, ${summary.failed} failed, ${summary.inspected} items inspected, ${summary.created} new items, ${summary.duplicates} duplicates, ${summary.tooOld} too old, ${summary.filtered} filtered, ${summary.malformed} malformed, ${summary.rejected} rejected, ${summary.skipped} unsupported, ${summary.candidatesCreated} candidates created, ${summary.candidatesLinked} linked, ${summary.capturesQueued} captures queued, ${summary.sourceDocumentRefreshes} source-document timestamp refreshes.`
     : null;
-  await env.DB.prepare(
-    `UPDATE cron_runs SET completed_at = datetime('now'), status = ?, error_message = ?,
-       items_processed = ?, items_failed = ?, items_rejected = ?, items_skipped = ?, outcome_detail = ? WHERE id = ?`
-  ).bind(
+  await completeCronLease(env.DB, cronRun, {
     status,
-    error || null,
-    summary?.processed ?? 0,
-    summary?.failed ?? 0,
-    summary?.rejected ?? 0,
-    summary?.skipped ?? 0,
-    detail,
-    runId,
-  ).run();
+    errorMessage: error || null,
+    itemsProcessed: summary?.processed ?? 0,
+    itemsFailed: summary?.failed ?? 0,
+    itemsRejected: summary?.rejected ?? 0,
+    itemsSkipped: summary?.skipped ?? 0,
+    outcomeDetail: detail,
+  });
 }
 
 // ============================================================
@@ -824,15 +855,16 @@ async function createCandidateFromItem(
 
     // Create a new editorial candidate for this item
     const candidateId = crypto.randomUUID();
+    const indexed=await hasCandidateIdentityIndex(env.DB),identity=indexed?await candidateUrlIdentity(item.url):null;
     await env.DB.prepare(`
       INSERT INTO editorial_candidates
-        (id, intake_type, submitted_url, lead_text, source_hash, state, section_slug, urgency, development_status, created_by)
-      VALUES (?, 'manual_url', ?, ?, ?, 'new', 'ai-agents', 'normal', 'developing', 'auto-ingestion')
+        (id, intake_type, submitted_url, lead_text, source_hash, state, section_slug, urgency, development_status, created_by${indexed?',source_url_hash,source_url_identity_issue':''})
+      VALUES (?, 'manual_url', ?, ?, ?, 'new', 'ai-agents', 'normal', 'developing', 'auto-ingestion'${indexed?',?,?':''})
     `).bind(
       candidateId,
       item.url,
       item.summary ?? item.title,
-      item.urlHash,
+      item.urlHash,...(identity?[identity.hash,identity.issue]:[]),
     ).run();
 
     return "created";
@@ -1101,6 +1133,8 @@ async function handleAdminRoute(
       return handleManualCluster(env);
     case "/admin/extract-claims":
       return handleManualClaimExtraction(env, operator);
+    case "/admin/extract-cluster-claims":
+      return handleClusterClaimExtraction(request, env, operator);
     case "/admin/detect-conflicts":
       return handleManualConflictDetection(env);
     case "/admin/corrections":
@@ -1580,17 +1614,18 @@ async function handleCandidateIntake(request: Request, env: Env, operator: Inter
   try {
     const existing = await existingReceipt();
     if (existing) return existing;
+    const indexed=await hasCandidateIdentityIndex(env.DB),identity=indexed?await candidateUrlIdentity(submittedUrl):null;
     await env.DB.prepare(`
       INSERT INTO editorial_candidates
-        (id, intake_type, submitted_url, lead_text, source_hash, section_slug, topic_slug, story_format, urgency, development_status, source_language, created_by)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        (id, intake_type, submitted_url, lead_text, source_hash, section_slug, topic_slug, story_format, urgency, development_status, source_language, created_by${indexed?',source_url_hash,source_url_identity_issue':''})
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?${indexed?',?,?':''})
     `).bind(
       id, intakeType, submittedUrl, leadText, sourceHash, section, topic,
       typeof body.storyFormat === "string" && body.storyFormat.trim() ? body.storyFormat.trim() : null,
       typeof body.urgency === "string" ? body.urgency : "normal",
       typeof body.developmentStatus === "string" ? body.developmentStatus : "developing",
       typeof body.sourceLanguage === "string" && body.sourceLanguage.trim() ? body.sourceLanguage.trim() : null,
-      operator.email,
+      operator.email,...(identity?[identity.hash,identity.issue]:[]),
     ).run();
   } catch {
     // A simultaneous retry can lose the primary-key race. Read the committed winner.
@@ -1623,7 +1658,7 @@ const SOCIAL_PLATFORMS = ["reddit","x","bluesky","mastodon","linkedin","youtube"
 
 async function handleSocialSignalIntake(request: Request, env: Env, operator: InternalOperator): Promise<Response> {
   const body = await readAdminObject(request, [
-    "platform", "url", "reason", "authorDisplayName", "authorHandle", "notes",
+    "platform", "url", "reason", "authorDisplayName", "authorHandle", "notes", "postText", "originalPublishedAt",
   ]);
   if (!body) return Response.json({ error: "Invalid request body." }, { status: 400 });
 
@@ -1633,6 +1668,10 @@ async function handleSocialSignalIntake(request: Request, env: Env, operator: In
   const authorDisplayName = typeof body.authorDisplayName === "string" ? body.authorDisplayName.trim().slice(0, 200) : null;
   const authorHandle = typeof body.authorHandle === "string" ? body.authorHandle.trim().slice(0, 200) : null;
   const notes = typeof body.notes === "string" ? body.notes.trim().slice(0, 4000) : "";
+  const postText = typeof body.postText === "string" ? body.postText.trim().slice(0, 8000) : null;
+  const originalPublishedAt = typeof body.originalPublishedAt === "string" && body.originalPublishedAt.trim()
+    ? body.originalPublishedAt.trim()
+    : null;
 
   if (!SOCIAL_PLATFORMS.includes(platform as typeof SOCIAL_PLATFORMS[number])) {
     return Response.json({ error: `Platform must be one of: ${SOCIAL_PLATFORMS.join(", ")}.` }, { status: 400 });
@@ -1640,37 +1679,72 @@ async function handleSocialSignalIntake(request: Request, env: Env, operator: In
   if (!url || url.length > 2048) {
     return Response.json({ error: "A valid URL is required (max 2048 characters)." }, { status: 400 });
   }
-  try {
-    const parsed = new URL(url);
-    if (!["https:", "http:"].includes(parsed.protocol) || parsed.username || parsed.password) {
-      return Response.json({ error: "URL must be a public HTTP/HTTPS address." }, { status: 400 });
-    }
-  } catch {
-    return Response.json({ error: "URL is not valid." }, { status: 400 });
+  const identity = await socialPostIdentity(platform as SocialPlatform, url);
+  if (!identity) {
+    return Response.json({ error: "URL must be a public HTTP/HTTPS address." }, { status: 400 });
   }
   if (!reason || reason.length < 10 || reason.length > 1000) {
     return Response.json({ error: "A submission reason is required (10–1000 characters)." }, { status: 400 });
+  }
+  if (originalPublishedAt && Number.isNaN(new Date(originalPublishedAt).getTime())) {
+    return Response.json({ error: "originalPublishedAt must be a valid date." }, { status: 400 });
   }
 
   const canonical = url;
   const hashBuffer = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(canonical));
   const canonicalUrlHash = Array.from(new Uint8Array(hashBuffer), (b) => b.toString(16).padStart(2, "0")).join("");
 
+  // The capture migration is applied separately, so an un-migrated deployment
+  // keeps the legacy insert instead of failing every submission.
+  const identityColumns = await hasSocialPostIdentity(env.DB);
+  if (!identityColumns && (postText !== null || originalPublishedAt !== null)) {
+    return Response.json({
+      error: "Post text and publication time require the social-capture migration (0081).",
+      code: "social_capture_migration_required",
+    }, { status: 503 });
+  }
+  const duplicate = async (fallbackMessage: string) => {
+    const existing = identityColumns
+      ? await env.DB.prepare("SELECT id FROM social_signals WHERE post_identity_key = ? OR canonical_url_hash = ? ORDER BY id LIMIT 1")
+        .bind(identity.identityKey, canonicalUrlHash).first<{ id: number }>()
+      : await env.DB.prepare("SELECT id FROM social_signals WHERE canonical_url_hash = ? ORDER BY id LIMIT 1")
+        .bind(canonicalUrlHash).first<{ id: number }>();
+    return Response.json(
+      { error: fallbackMessage, id: existing?.id ?? null },
+      { status: 409 },
+    );
+  };
+
   try {
-    await env.DB.prepare(`
-      INSERT INTO social_signals
-        (platform, canonical_url, canonical_url_hash, submitted_by, submission_reason,
-         author_display_name, author_handle, reviewer_notes)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-    `).bind(platform, canonical, canonicalUrlHash, operator.email, reason,
-            authorDisplayName, authorHandle, notes).run();
+    const inserted = identityColumns
+      ? await env.DB.prepare(`
+          INSERT INTO social_signals
+            (platform, canonical_url, canonical_url_hash, submitted_by, submission_reason,
+             author_display_name, author_handle, reviewer_notes, post_text, original_published_at,
+             platform_post_id, post_identity_key)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          ON CONFLICT DO NOTHING
+        `).bind(platform, canonical, canonicalUrlHash, operator.email, reason,
+                authorDisplayName, authorHandle, notes, postText, originalPublishedAt,
+                identity.platformPostId, identity.identityKey).run()
+      : await env.DB.prepare(`
+          INSERT INTO social_signals
+            (platform, canonical_url, canonical_url_hash, submitted_by, submission_reason,
+             author_display_name, author_handle, reviewer_notes)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+          ON CONFLICT DO NOTHING
+        `).bind(platform, canonical, canonicalUrlHash, operator.email, reason,
+                authorDisplayName, authorHandle, notes).run();
+    if (Number(inserted.meta.changes ?? 0) === 0) {
+      return duplicate("This post has already been submitted as a social signal.");
+    }
     return Response.json(
       { message: "Social signal recorded. Awaiting reviewer evaluation." },
       { status: 201 },
     );
   } catch (e: any) {
     if (e?.message?.includes?.("UNIQUE constraint")) {
-      return Response.json({ error: "This URL has already been submitted as a social signal." }, { status: 409 });
+      return duplicate("This URL has already been submitted as a social signal.");
     }
     return Response.json({ error: "Social-signal intake is unavailable." }, { status: 503 });
   }
@@ -1678,11 +1752,13 @@ async function handleSocialSignalIntake(request: Request, env: Env, operator: In
 
 async function handleSocialSignalList(env: Env): Promise<Response> {
   try {
+    const capture = await hasSocialPostIdentity(env.DB);
     const { results } = await env.DB.prepare(`
       SELECT id, platform, canonical_url, submitted_by, submitted_at, submission_reason,
              author_display_name, author_handle, reviewer_notes, evidence_status,
              corroboration_status, link_status, review_status, reviewed_by, reviewed_at,
-             created_at
+             created_at${capture ? `, post_text, original_published_at, platform_post_id, post_identity_key,
+             related_story_cluster_id, story_linked_by, story_linked_at` : ""}
       FROM social_signals
       ORDER BY created_at DESC
       LIMIT 50
@@ -1803,7 +1879,9 @@ async function handleHealthReport(env: Env): Promise<Response> {
 
 async function handleJobList(env: Env): Promise<Response> {
   const { results } = await env.DB.prepare(
-    "SELECT j.*, s.name as source_name FROM ingestion_jobs j LEFT JOIN sources s ON j.source_id = s.id ORDER BY j.created_at DESC LIMIT 100"
+    // id rises with created_at because jobs are only ever appended; ordering by
+    // it keeps the newest 100 without sorting the whole job history.
+    "SELECT j.*, s.name as source_name FROM ingestion_jobs j LEFT JOIN sources s ON j.source_id = s.id ORDER BY j.id DESC LIMIT 100"
   ).all();
   return Response.json(results || []);
 }
@@ -1840,6 +1918,38 @@ async function handleManualClaimExtraction(env: Env, operator: InternalOperator)
     operatorRole: operator.role,
   });
   return Response.json({ status: "ok", ...result });
+}
+
+/** GET plans (read-only) and POST runs deterministic extraction for one
+ *  explicitly selected story; route policy already limits POST to publishers. */
+async function handleClusterClaimExtraction(request: Request, env: Env, operator: InternalOperator): Promise<Response> {
+  let clusterId: unknown;
+  if (request.method === "GET") {
+    const raw = new URL(request.url).searchParams.get("clusterId") ?? "";
+    clusterId = /^[1-9]\d{0,9}$/.test(raw) ? Number(raw) : null;
+  } else {
+    const body = await readAdminObject(request, ["clusterId"]);
+    clusterId = body?.clusterId;
+  }
+  if (!positiveInteger(clusterId)) return Response.json({ error: "A positive integer clusterId is required." }, { status: 400 });
+  try {
+    if (request.method === "GET") {
+      return Response.json({ status: "ok", plan: await planClusterClaimExtraction(env.DB, clusterId) });
+    }
+    const result = await runClusterClaimExtraction(env.DB, clusterId, {
+      trigger: "manual_admin",
+      requestId: crypto.randomUUID(),
+      operatorEmail: operator.email,
+      operatorRole: operator.role,
+    });
+    return Response.json({ status: "ok", ...result });
+  } catch (error: unknown) {
+    if (error instanceof ClusterExtractionError) {
+      return Response.json({ error: error.code, ...(error.committed ? { committed: error.committed } : {}) }, { status: error.status });
+    }
+    console.error("Story-targeted claim extraction failed.");
+    return Response.json({ error: "extraction_failed" }, { status: 500 });
+  }
 }
 
 async function handleManualConflictDetection(env: Env): Promise<Response> {
@@ -1890,7 +2000,7 @@ async function handleRecordCorrection(request: Request, env: Env, operator: Inte
     || !optionalEvidenceStatus(body.previousEvidenceStatus)
     || !optionalEvidenceStatus(body.updatedEvidenceStatus)
   ) return Response.json({ error: "Correction fields are invalid, unbounded, or target more than one record." }, { status: 400 });
-  body.correctedBy = operator.email;
+  body.correctedBy = EDITORIAL_CORRECTION_BY;
 
   const validationError = validateCorrectionInput(body);
   if (validationError) {
@@ -1951,12 +2061,30 @@ async function handleApproveEvidenceStatus(request: Request, env: Env, operator:
     return Response.json({ status: "rejected", approvalId: approval.id });
   }
 
-  const statusUpdate = await env.DB.prepare(`
+  const targetStory = await env.DB.prepare(`
+    SELECT id, evidence_status, publication_status, is_published
+    FROM story_clusters WHERE id = ?
+  `).bind(Number(approval.target_id)).first<{
+    id: number; evidence_status: string; publication_status: string; is_published: number | null;
+  }>();
+  const statusUpdate = env.DB.prepare(`
     UPDATE story_clusters
     SET evidence_status = ?, updated_at = datetime('now')
     WHERE id = ? AND evidence_status = ?
-  `).bind(approval.proposed_status, Number(approval.target_id), approval.previous_status).run();
-  if (Number(statusUpdate.meta.changes ?? 0) !== 1) {
+  `).bind(approval.proposed_status, Number(approval.target_id), approval.previous_status);
+  const guardedStatus = buildPublishedStoryGuardStatements(
+    env.DB,
+    targetStory ?? { id: Number(approval.target_id), evidence_status: approval.previous_status },
+    { evidence_status: approval.proposed_status },
+    statusUpdate,
+    {
+      correctedBy: EVIDENCE_POLICY_CORRECTION_BY,
+      reason: `Evidence status approved from ${approval.previous_status ?? "unknown"} to ${approval.proposed_status}.${approval.reason ? ` ${approval.reason}` : ""}`,
+    },
+  );
+  const statusResults = await env.DB.batch(guardedStatus);
+  const statusUpdateResult = statusResults[statusResults.length - 1];
+  if (Number(statusUpdateResult?.meta.changes ?? 0) < 1) {
     return Response.json({ error: "The story status changed before approval could be applied." }, { status: 409 });
   }
   const approvalUpdate = await env.DB.prepare(`
@@ -1964,7 +2092,7 @@ async function handleApproveEvidenceStatus(request: Request, env: Env, operator:
     SET state = 'approved', reviewed_by = ?, review_note = ?, reviewed_at = datetime('now')
     WHERE id = ? AND state = 'pending'
   `).bind(operator.email, reviewNote || null, approval.id).run();
-  if (Number(approvalUpdate.meta.changes ?? 0) !== 1) {
+  if (Number(approvalUpdate.meta.changes ?? 0) < 1) {
     return Response.json({ error: "The approval changed before it could be recorded." }, { status: 409 });
   }
   return Response.json({ status: "approved", approvalId: approval.id, proposedStatus: approval.proposed_status });
@@ -2197,6 +2325,23 @@ async function handleArchiveCluster(request: Request, env: Env): Promise<Respons
   return Response.json({ status: "ok" });
 }
 
+// D1 binds at most 100 parameters per statement. The related-item profile reads
+// bind one per story or feed id (up to 751 and 500), so each id list is read in
+// chunks; the rows read are the same as one unbounded statement would read.
+const RELATED_ID_CHUNK = 90;
+async function allInChunks<T>(
+  ids: readonly (number | string)[],
+  statement: (placeholders: string, chunk: (number | string)[]) => D1PreparedStatement,
+): Promise<{ results: T[] }> {
+  const results: T[] = [];
+  for (let start = 0; start < ids.length; start += RELATED_ID_CHUNK) {
+    const chunk = ids.slice(start, start + RELATED_ID_CHUNK);
+    const page = await statement(chunk.map(() => "?").join(","), chunk).all<T>();
+    results.push(...(page.results ?? []));
+  }
+  return { results };
+}
+
 async function handleRelatedItems(request: Request, env: Env): Promise<Response> {
   const url = new URL(request.url);
   const clusterId = Number(url.searchParams.get("clusterId") || "0");
@@ -2294,50 +2439,44 @@ async function handleRelatedItems(request: Request, env: Env): Promise<Response>
       ...(feedCandidates.results ?? []).map((row) => row.cluster_id).filter((id): id is number => id !== null),
     ])];
     const feedItemIds = (feedCandidates.results ?? []).map((row) => row.id);
-    const clusterPlaceholders = clusterIds.map(() => "?").join(",");
-    const feedItemPlaceholders = feedItemIds.map(() => "?").join(",");
     const [entityRows, claimRows, provenanceRows, feedClaimRows, feedProvenanceRows] = await Promise.all([
-      env.DB.prepare(`
+      allInChunks<{ cluster_id: number; entity_id: number }>(clusterIds, (placeholders, chunk) => env.DB.prepare(`
         SELECT cluster_id, entity_id FROM story_entities
-        WHERE cluster_id IN (${clusterPlaceholders})
-      `).bind(...clusterIds).all<{ cluster_id: number; entity_id: number }>(),
-      env.DB.prepare(`
+        WHERE cluster_id IN (${placeholders})
+      `).bind(...chunk)),
+      allInChunks<{ cluster_id: number; claim_id: string; canonical_text: string }>(clusterIds, (placeholders, chunk) => env.DB.prepare(`
         SELECT sc.story_cluster_id AS cluster_id, sc.canonical_claim_id AS claim_id,
                cc.canonical_text
         FROM story_claims sc
         JOIN canonical_claims cc ON cc.id = sc.canonical_claim_id
-        WHERE sc.story_cluster_id IN (${clusterPlaceholders})
-      `).bind(...clusterIds).all<{ cluster_id: number; claim_id: string; canonical_text: string }>(),
-      env.DB.prepare(`
+        WHERE sc.story_cluster_id IN (${placeholders})
+      `).bind(...chunk)),
+      allInChunks<{ cluster_id: number; provenance_group_id: string }>(clusterIds, (placeholders, chunk) => env.DB.prepare(`
         SELECT sc.story_cluster_id AS cluster_id, ca.provenance_group_id
         FROM story_claims sc
         JOIN claim_assertions ca ON ca.canonical_claim_id = sc.canonical_claim_id
-        WHERE sc.story_cluster_id IN (${clusterPlaceholders})
+        WHERE sc.story_cluster_id IN (${placeholders})
           AND ca.provenance_group_id IS NOT NULL
           AND ca.admission_state = 'admitted'
           AND ca.reviewer_state IN ('accepted', 'amended')
-      `).bind(...clusterIds).all<{ cluster_id: number; provenance_group_id: string }>(),
-      feedItemIds.length > 0
-        ? env.DB.prepare(`
-            SELECT c.feed_item_id, m.canonical_claim_id AS claim_id, cc.canonical_text
-            FROM claims c
-            JOIN legacy_claim_cutover m ON m.legacy_claim_id = c.id AND m.state = 'mapped'
-            JOIN canonical_claims cc ON cc.id = m.canonical_claim_id
-            WHERE c.feed_item_id IN (${feedItemPlaceholders})
-          `).bind(...feedItemIds).all<{ feed_item_id: number; claim_id: string; canonical_text: string }>()
-        : Promise.resolve({ results: [] as { feed_item_id: number; claim_id: string; canonical_text: string }[] }),
-      feedItemIds.length > 0
-        ? env.DB.prepare(`
-            SELECT c.feed_item_id, ca.provenance_group_id
-            FROM claims c
-            JOIN legacy_claim_cutover m ON m.legacy_claim_id = c.id AND m.state = 'mapped'
-            JOIN claim_assertions ca ON ca.canonical_claim_id = m.canonical_claim_id
-            WHERE c.feed_item_id IN (${feedItemPlaceholders})
-              AND ca.provenance_group_id IS NOT NULL
-              AND ca.admission_state = 'admitted'
-              AND ca.reviewer_state IN ('accepted', 'amended')
-          `).bind(...feedItemIds).all<{ feed_item_id: number; provenance_group_id: string }>()
-        : Promise.resolve({ results: [] as { feed_item_id: number; provenance_group_id: string }[] }),
+      `).bind(...chunk)),
+      allInChunks<{ feed_item_id: number; claim_id: string; canonical_text: string }>(feedItemIds, (placeholders, chunk) => env.DB.prepare(`
+        SELECT c.feed_item_id, m.canonical_claim_id AS claim_id, cc.canonical_text
+        FROM claims c
+        JOIN legacy_claim_cutover m ON m.legacy_claim_id = c.id AND m.state = 'mapped'
+        JOIN canonical_claims cc ON cc.id = m.canonical_claim_id
+        WHERE c.feed_item_id IN (${placeholders})
+      `).bind(...chunk)),
+      allInChunks<{ feed_item_id: number; provenance_group_id: string }>(feedItemIds, (placeholders, chunk) => env.DB.prepare(`
+        SELECT c.feed_item_id, ca.provenance_group_id
+        FROM claims c
+        JOIN legacy_claim_cutover m ON m.legacy_claim_id = c.id AND m.state = 'mapped'
+        JOIN claim_assertions ca ON ca.canonical_claim_id = m.canonical_claim_id
+        WHERE c.feed_item_id IN (${placeholders})
+          AND ca.provenance_group_id IS NOT NULL
+          AND ca.admission_state = 'admitted'
+          AND ca.reviewer_state IN ('accepted', 'amended')
+      `).bind(...chunk)),
     ]);
 
     const clusterProfiles = new Map<number, RelatedProfile>();
@@ -2370,31 +2509,31 @@ async function handleRelatedItems(request: Request, env: Env): Promise<Response>
       if (!latestReviews.has(key)) latestReviews.set(key, review);
     }
     const [affectedStoryRows, affectedKnowledgeRelationshipRows, affectedKnowledgeClaimRows] = await Promise.all([
-      env.DB.prepare(`
+      allInChunks<{ id: number; slug: string | null; title: string; publication_status: string }>(clusterIds, (placeholders, chunk) => env.DB.prepare(`
         SELECT id, slug, title, publication_status
         FROM story_clusters
-        WHERE id IN (${clusterPlaceholders}) AND publication_status = 'published'
-      `).bind(...clusterIds).all<{ id: number; slug: string | null; title: string; publication_status: string }>(),
-      env.DB.prepare(`
+        WHERE id IN (${placeholders}) AND publication_status = 'published'
+      `).bind(...chunk)),
+      allInChunks<{ story_id: string; id: string; canonical_question: string; visibility: string }>(clusterIds, (placeholders, chunk) => env.DB.prepare(`
         SELECT kdr.related_id AS story_id, kd.id, kd.canonical_question, kd.visibility
         FROM knowledge_document_relationships kdr
         JOIN knowledge_documents kd ON kd.id = kdr.knowledge_document_id
         WHERE kdr.related_type = 'story_cluster'
-          AND kdr.related_id IN (${clusterPlaceholders})
+          AND kdr.related_id IN (${placeholders})
           AND kd.status = 'approved'
           AND kd.visibility IN ('public_knowledge', 'public_guide')
           AND (kd.hard_expiry IS NULL OR datetime(kd.hard_expiry) > datetime('now'))
-      `).bind(...clusterIds.map(String)).all<{ story_id: string; id: string; canonical_question: string; visibility: string }>(),
-      env.DB.prepare(`
+      `).bind(...chunk.map(String))),
+      allInChunks<{ story_id: number; id: string; canonical_question: string; visibility: string }>(clusterIds, (placeholders, chunk) => env.DB.prepare(`
         SELECT sc.story_cluster_id AS story_id, kd.id, kd.canonical_question, kd.visibility
         FROM story_claims sc
         JOIN knowledge_document_claims kdc ON kdc.canonical_claim_id = sc.canonical_claim_id
         JOIN knowledge_documents kd ON kd.id = kdc.knowledge_document_id
-        WHERE sc.story_cluster_id IN (${clusterPlaceholders})
+        WHERE sc.story_cluster_id IN (${placeholders})
           AND kd.status = 'approved'
           AND kd.visibility IN ('public_knowledge', 'public_guide')
           AND (kd.hard_expiry IS NULL OR datetime(kd.hard_expiry) > datetime('now'))
-      `).bind(...clusterIds).all<{ story_id: number; id: string; canonical_question: string; visibility: string }>(),
+      `).bind(...chunk)),
     ]);
     const publishedStoriesById = new Map((affectedStoryRows.results ?? []).map((row) => [row.id, row]));
     const knowledgeByStoryId = new Map<number, Map<string, { id: string; title: string; visibility: string }>>();

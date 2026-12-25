@@ -85,6 +85,17 @@ const reviewOpen = (admission: string, reviewer: string) => admission === "admit
               </form>
             )}
 
+            {isPublisher && item.source.documentVersionId && (
+              <form class="story-link" data-story-link-form data-claim-id={item.canonicalClaimId} data-version-id={item.source.documentVersionId}>
+                <label>Link this claim to story<input name="clusterId" type="number" min="1" step="1" inputmode="numeric" required placeholder="Story id" /></label>
+                <p class="meta">Allowed only when this captured source is one of that story's own member articles. The assertion keeps its admission and review state.</p>
+                <div class="actions">
+                  <button type="submit" class="btn btn-secondary">Link to story</button>
+                  <span class="result" role="status"></span>
+                </div>
+              </form>
+            )}
+
             <details class="history" data-history>
               <summary>Governance history</summary>
               <div data-history-body><p class="meta">Open to load.</p></div>
@@ -177,6 +188,42 @@ const reviewOpen = (admission: string, reviewer: string) => admission === "admit
     });
   });
 
+  // KC-PILOT-01B: link the claim to a story. The server re-verifies the story,
+  // its membership and this evidence; it never changes the assertion's state.
+  document.querySelectorAll<HTMLFormElement>("form[data-story-link-form]").forEach((form) => {
+    form.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const card = form.closest<HTMLElement>("[data-library-assertion]")!;
+      const result = form.querySelector(".result") as HTMLElement;
+      const clusterId = Number((form.querySelector("[name=clusterId]") as HTMLInputElement).value);
+      try {
+        result.textContent = "Linking…";
+        const response = await fetch("/api/admin/knowledge/link-story-claim", {
+          method: "POST", credentials: "include", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            clusterId,
+            canonicalClaimId: form.dataset.claimId,
+            claimAssertionId: card.dataset.assertionId,
+            sourceDocumentVersionId: form.dataset.versionId,
+          }),
+        });
+        const payload = await response.json().catch(() => ({})) as { outcome?: string; error?: string };
+        if (!response.ok) {
+          result.textContent = payload.error ?? "The link was not saved.";
+          return;
+        }
+        if (payload.outcome === "already_linked") {
+          result.textContent = `This claim is already linked to story ${clusterId}.`;
+          return;
+        }
+        result.textContent = `Linked to story ${clusterId}; its evidence is now governed in that story's review. Reloading…`;
+        setTimeout(() => location.reload(), 900);
+      } catch {
+        result.textContent = "The link service is unavailable; retrying is safe.";
+      }
+    });
+  });
+
   document.querySelectorAll<HTMLDetailsElement>("details[data-history]").forEach((details) => {
     details.addEventListener("toggle", async () => {
       if (!details.open || details.dataset.loaded) return;
@@ -211,6 +258,7 @@ blockquote { margin:0.5rem 0; padding-left:0.75rem; border-left:3px solid var(--
 .blockers { font-size:0.85rem; margin:0.6rem 0; } .blockers ul { margin:0.3rem 0 0 1.1rem; padding:0; } .ready { font-size:0.85rem; color:var(--ev-confirmed, var(--color-accent)); }
 label { display:block; margin-top:0.6rem; font-size:0.85rem; font-weight:600; } textarea { display:block; width:100%; box-sizing:border-box; margin-top:0.25rem; padding:0.5rem; font:inherit; border:1px solid var(--color-border); border-radius:4px; background:var(--color-bg-muted); }
 .actions { display:flex; align-items:center; gap:0.75rem; margin-top:0.6rem; flex-wrap:wrap; } .result { font-size:0.85rem; color:var(--color-muted); }
+.story-link { margin-top:0.75rem; } .story-link input { display:block; width:12rem; max-width:100%; box-sizing:border-box; margin-top:0.25rem; padding:0.4rem 0.5rem; font:inherit; border:1px solid var(--color-border); border-radius:4px; background:var(--color-bg-muted); }
 .history { margin-top:0.75rem; font-size:0.85rem; } .history-event { padding:0.45rem 0; border-bottom:1px solid var(--color-border); } .history-event p { margin:0.15rem 0; }
 @media (max-width:640px) { .heading-row { flex-direction:column; } .actions { align-items:stretch; flex-direction:column; } }
 </style>

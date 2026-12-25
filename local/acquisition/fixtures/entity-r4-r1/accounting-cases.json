@@ -1,0 +1,16 @@
+{
+  "fixture_schema": "trace-postflight-synthetic-cases-r1",
+  "provider": "mock",
+  "actual_account_balances": false,
+  "usage": {"input_tokens":2619,"output_tokens":225,"cache_hit_tokens":0,"total_tokens":2844},
+  "cases": [
+    {"id":"exact-subcent","before":"1.000000000","after":"0.999472150","category":"consistent_token_estimate","passed":true},
+    {"id":"rounded-micro-usd","before":"1.000000","after":"0.999472","category":"consistent_token_estimate","passed":true},
+    {"id":"cent-rounded-unchanged","before":"1.00","after":"1.00","category":"insufficient_precision","passed":false},
+    {"id":"cent-boundary","before":"1.00","after":"0.99","category":"account_movement_exceeds_reservation","passed":false},
+    {"id":"unrelated-small-spend","before":"1.000000000","after":"0.998472150","category":"additional_consumption_or_mismatch","passed":false},
+    {"id":"debit-not-observed","before":"1.000000000","after":"1.000000000","category":"debit_not_observed_yet","passed":false},
+    {"id":"balance-credit","before":"1.000000000","after":"1.001000000","category":"debit_below_estimate","passed":false},
+    {"id":"large-account-movement","before":"10.000000000","after":"8.000000000","category":"account_movement_exceeds_reservation","passed":false}
+  ]
+}

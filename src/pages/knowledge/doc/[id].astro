@@ -3,6 +3,7 @@
 // Renders approved knowledge_documents with evidence, provenance, and freshness.
 import BaseLayout from "../../../layouts/BaseLayout.astro";
 import { isKnowledgeHardExpired, isKnowledgeReviewDue } from "../../../lib/server/ask-evidence";
+import { knowledgePlainText, renderKnowledgeHtml } from "../../../lib/server/knowledge-html";
 import { getPublicKnowledgeEvidence } from "../../../lib/server/public-evidence";
 
 export const prerender = false;
@@ -64,7 +65,7 @@ function typeLabel(t: string): string {
 
 <BaseLayout
   title={`${doc.canonical_question} — TRACE Knowledge`}
-  description={doc.direct_answer?.slice(0, 160) ?? "TRACE approved knowledge entry with evidence provenance."}
+  description={(knowledgePlainText(doc.direct_answer).slice(0, 160)) || "TRACE approved knowledge entry with evidence provenance."}
 >
   <div class="wrap" style="max-width:42rem;">
     <p class="meta" style="margin-bottom:0.5rem;">
@@ -72,10 +73,13 @@ function typeLabel(t: string): string {
     </p>
 
     <article>
-      <div style="display:flex;gap:0.5rem;flex-wrap:wrap;align-items:center;margin-bottom:1rem;">
-        <span class="badge">{typeLabel(doc.knowledge_type)}</span>
-        <span class="badge">{doc.evidence_status.replace(/_/g, " ")}</span>
-        <span class="badge badge-ok">TRACE Approved</span>
+      <div style="display:flex;gap:0.5rem;flex-wrap:wrap;align-items:center;justify-content:space-between;margin-bottom:1rem;">
+        <div style="display:flex;gap:0.5rem;flex-wrap:wrap;align-items:center;">
+          <span class="badge">{typeLabel(doc.knowledge_type)}</span>
+          <span class="badge">{doc.evidence_status.replace(/_/g, " ")}</span>
+          <span class="badge badge-ok">TRACE Approved</span>
+        </div>
+        <a href={`/api/knowledge/download/${encodeURIComponent(doc.id)}`} class="btn" style="font-size:0.82rem;padding:0.35rem 0.7rem;" download>Download .md Guide &darr;</a>
       </div>
 
       <h1 style="font-size:1.5rem;">{doc.canonical_question}</h1>
@@ -98,7 +102,7 @@ function typeLabel(t: string): string {
         doc.direct_answer && (
           <div class="card" style="margin-top:1.5rem;background:var(--surface-2);border-left:3px solid var(--accent);">
             <h2 style="font-size:1rem;margin-top:0;">Direct answer</h2>
-            <div class="prose">{doc.direct_answer}</div>
+            <div class="prose" set:html={renderKnowledgeHtml(doc.direct_answer)} />
           </div>
         )
       }
@@ -107,7 +111,7 @@ function typeLabel(t: string): string {
         doc.detailed_explanation && (
           <div class="card" style="margin-top:1rem;">
             <h2 style="font-size:1rem;margin-top:0;">Detailed explanation</h2>
-            <div class="prose">{doc.detailed_explanation}</div>
+            <div class="prose" set:html={renderKnowledgeHtml(doc.detailed_explanation)} />
           </div>
         )
       }
@@ -116,7 +120,7 @@ function typeLabel(t: string): string {
         sections["how_trace_assessed_this"] && (
           <div class="card" style="margin-top:1rem;">
             <h2 style="font-size:1rem;margin-top:0;">How TRACE assessed this</h2>
-            <div class="prose">{sections["how_trace_assessed_this"]}</div>
+            <div class="prose" set:html={renderKnowledgeHtml(sections["how_trace_assessed_this"])} />
           </div>
         )
       }
@@ -125,7 +129,7 @@ function typeLabel(t: string): string {
         sections["evidence"] && (
           <div class="card" style="margin-top:1rem;">
             <h2 style="font-size:1rem;margin-top:0;">Evidence</h2>
-            <div class="prose">{sections["evidence"]}</div>
+            <div class="prose" set:html={renderKnowledgeHtml(sections["evidence"])} />
           </div>
         )
       }
@@ -134,7 +138,7 @@ function typeLabel(t: string): string {
         sections["important_limitations"] && (
           <div class="card" style="margin-top:1rem;">
             <h2 style="font-size:1rem;margin-top:0;">Important limitations</h2>
-            <div class="prose">{sections["important_limitations"]}</div>
+            <div class="prose" set:html={renderKnowledgeHtml(sections["important_limitations"])} />
           </div>
         )
       }
@@ -143,7 +147,7 @@ function typeLabel(t: string): string {
         sections["what_remains_uncertain"] && (
           <div class="card" style="margin-top:1rem;">
             <h2 style="font-size:1rem;margin-top:0;">What remains uncertain</h2>
-            <div class="prose">{sections["what_remains_uncertain"]}</div>
+            <div class="prose" set:html={renderKnowledgeHtml(sections["what_remains_uncertain"])} />
           </div>
         )
       }

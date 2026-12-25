@@ -25,7 +25,7 @@ export type SourceIdentityInput =
   });
 
 export const SOURCE_NORMALIZATION_POLICY_VERSIONS = Object.freeze({
-  html: "source-normalized-html-v3",
+  html: "source-normalized-html-v4",
   markdown: "source-normalized-markdown-v2",
   plain_text: "source-normalized-plain_text-v2",
   json: "source-normalized-json-v2",

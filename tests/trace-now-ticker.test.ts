@@ -10,7 +10,7 @@ function story(id: number, slug: string, headline = `Story ${id}`): PublicStory 
     summary: "Summary",
     editorialAnalysis: null,
     whyItMatters: null,
-    headlineImageUrl: null,
+    headlineImageUrl: null, canonicalUrl: null,
     topic: "Research",
     evidenceStatus: "confirmed",
     sourceClass: "primary",

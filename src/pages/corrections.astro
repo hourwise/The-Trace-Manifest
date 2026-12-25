@@ -40,6 +40,7 @@ const safeEvidenceUrl = (value: string | null) => {
             <p class="meta"><strong>{labels[correction.correctionType] ?? correction.correctionType}</strong> · {new Date(correction.correctedAt).toLocaleDateString("en-GB")}</p>
             <EvidenceBadge status="corrected" size="sm" />
           </div>
+          <p style="margin:0.5rem 0 0;font-weight:600;">{correction.storySlug ? <a href={`/stories/${correction.storySlug}`}>{correction.storyTitle}</a> : correction.storyTitle}</p>
           <div style="margin-top:0.75rem;padding:0.6rem;background:color-mix(in oklch, var(--ev-disputed) 8%, transparent);border-radius:var(--radius);"><p style="text-decoration:line-through;margin:0;">Previously: {correction.previousStatement}</p></div>
           <div style="margin-top:0.5rem;padding:0.6rem;background:color-mix(in oklch, var(--ev-confirmed) 8%, transparent);border-radius:var(--radius);"><p style="margin:0;">Updated: {correction.updatedStatement}</p></div>
           <p class="meta" style="margin-top:0.75rem;"><strong>Reason:</strong> {correction.reason}</p>

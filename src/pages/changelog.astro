@@ -1,0 +1,230 @@
+---
+import BaseLayout from "../layouts/BaseLayout.astro";
+export const prerender = false;
+
+interface PulseRow {
+  snapshot_date: string;
+  source: string;
+  rank: number;
+  item_id: string;
+  display_name: string;
+  category: string;
+  metric_label: string;
+  metric_value: number;
+  delta_7d: number | null;
+  url: string | null;
+  notes: string | null;
+}
+
+const env = (Astro.locals.runtime?.env ?? {}) as { DB?: D1Database };
+let pulseAll: PulseRow[] = [];
+let pulseGguf: PulseRow[] = [];
+let pulseGithub: PulseRow[] = [];
+let snapshotDate = "";
+const historyByKey = new Map<string, Array<{ date: string; value: number; rank: number }>>();
+
+function sparklinePoints(series: Array<{ value: number }>): string {
+  if (series.length < 2) return "";
+  const vals = series.map((s) => s.value);
+  const min = Math.min(...vals), max = Math.max(...vals);
+  const span = Math.max(1, max - min);
+  return vals.map((v, i) => {
+    const x = Math.round((i / (vals.length - 1)) * 42);
+    const y = Math.round(14 - ((v - min) / span) * 12);
+    return `${x},${y}`;
+  }).join(" ");
+}
+
+function deltaBadge(series: Array<{ value: number; rank: number }>): string {
+  if (series.length < 2) return "Baseline";
+  const prev = series[series.length - 2];
+  const curr = series[series.length - 1];
+  const rankDiff = prev.rank - curr.rank;
+  if (rankDiff > 0) return `▲${rankDiff}`;
+  if (rankDiff < 0) return `▼${Math.abs(rankDiff)}`;
+  if (prev.value > 0) {
+    const pct = Math.round(((curr.value - prev.value) / prev.value) * 100);
+    return pct === 0 ? "0%" : `${pct > 0 ? "+" : ""}${pct}%`;
+  }
+  return "—";
+}
+let recentEngines: Array<{ name: string; slug: string; latest_version: string | null; notes: string | null; updated_at: string }> = [];
+let recentModels: Array<{ display_name: string; model_family: string; quant_format: string; weight_size_gib: number; is_abliterated: number; updated_at: string }> = [];
+let recentHardware: Array<{ name: string; vendor: string; vram_gib: number; arch: string; updated_at: string }> = [];
+
+function fmtCompact(n: number): string {
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(n >= 10_000_000 ? 0 : 1)}M`;
+  if (n >= 1_000) return `${(n / 1_000).toFixed(n >= 100_000 ? 0 : 1)}K`;
+  return String(n);
+}
+
+if (env.DB) {
+  try {
+    const latest = await env.DB.prepare("SELECT MAX(snapshot_date) AS d FROM download_pulse_snapshots").first<{ d: string | null }>();
+    if (latest?.d) {
+      snapshotDate = latest.d;
+      const rows = (await env.DB.prepare(
+        "SELECT * FROM download_pulse_snapshots WHERE snapshot_date = ? ORDER BY source ASC, rank ASC",
+      ).bind(snapshotDate).all<PulseRow>()).results;
+      pulseAll = rows.filter((r) => r.source === "huggingface_all");
+      pulseGguf = rows.filter((r) => r.source === "huggingface_gguf");
+      pulseGithub = rows.filter((r) => r.source === "github_engines");
+      const hist = (await env.DB.prepare(
+        "SELECT snapshot_date, source, item_id, metric_value, rank FROM download_pulse_snapshots ORDER BY snapshot_date ASC LIMIT 400",
+      ).all<any>()).results;
+      for (const h of hist) {
+        const key = `${h.source}:${h.item_id}`;
+        const list = historyByKey.get(key) ?? [];
+        list.push({ date: h.snapshot_date, value: Number(h.metric_value ?? 0), rank: Number(h.rank ?? 0) });
+        historyByKey.set(key, list.slice(-6));
+      }
+    }
+  } catch { /* pre-0086 graceful fallback */ }
+  try {
+    recentEngines = (await env.DB.prepare("SELECT name, slug, latest_version, notes, updated_at FROM inference_engines ORDER BY updated_at DESC, name ASC LIMIT 25").all<any>()).results;
+    recentModels = (await env.DB.prepare("SELECT display_name, model_family, quant_format, weight_size_gib, is_abliterated, updated_at FROM model_variants WHERE quant_format != 'candidate' AND weight_size_gib > 0 ORDER BY updated_at DESC, display_name ASC LIMIT 35").all<any>()).results;
+    recentHardware = (await env.DB.prepare("SELECT name, vendor, vram_gib, arch, updated_at FROM hardware_profiles ORDER BY updated_at DESC, name ASC LIMIT 20").all<any>()).results;
+  } catch { /* ignore */ }
+}
+
+const maxAll = Math.max(1, ...pulseAll.map((r) => r.metric_value));
+const maxGguf = Math.max(1, ...pulseGguf.map((r) => r.metric_value));
+const maxGithub = Math.max(1, ...pulseGithub.map((r) => r.metric_value));
+---
+
+<BaseLayout title="What Changed in Local AI — The Trace Manifest" description="Rolling 30-day Hugging Face & GitHub download pulse plus weekly tracked inference engine, model, and hardware updates.">
+  <section class="section">
+    <p class="eyebrow">Rolling Weekly Pulse &amp; Changelog{snapshotDate ? ` · Snapshot ${snapshotDate}` : ""}</p>
+    <h1 class="h1" style="margin-top:0.35rem;">What Changed in Local AI</h1>
+    <p class="lead" style="margin-top:0.65rem;max-width:740px;">
+      Rolling 30-day download leaders across Hugging Face (all models + local GGUF quants) and GitHub local AI runtimes, paired with our tracked Engram catalogue — summarised every Sunday in the <a href="/subscribe" style="text-decoration:underline;">Weekly Digest</a>.
+    </p>
+    <p class="meta" style="margin-top:0.5rem;">For individual releases, advisories and papers, search the <a href="/library">Technical Library</a>.</p>
+
+    {(pulseAll.length > 0 || pulseGguf.length > 0 || pulseGithub.length > 0) && (
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:1.25rem;margin-top:1.75rem;">
+        {pulseAll.length > 0 && (
+          <div class="card pulse-card">
+            <h2 class="h3">Most Downloaded on Hugging Face (Last 30 Days)</h2>
+            <p class="meta" style="margin-top:0.2rem;">Public 30-day downloads · snapshot {snapshotDate} · <span style="color:#14b8a6;font-weight:600;">Teal = Local GGUF / LLM</span></p>
+            <div class="pulse-bars">
+              {pulseAll.map((r) => {
+                const pct = Math.max(6, Math.round((r.metric_value / maxAll) * 100));
+                const isLocal = r.category === "llm_gguf" || r.category === "llm_weights";
+                const hist = historyByKey.get(`huggingface_all:${r.item_id}`) ?? [];
+                const pts = sparklinePoints(hist);
+                return (
+                  <div class="pulse-row">
+                    <a class="pulse-label" href={r.url ?? "#"} target="_blank" rel="noopener noreferrer" title={r.item_id}>{r.display_name}</a>
+                    <div class="pulse-track">
+                      <div class={`pulse-fill ${isLocal ? "pulse-accent" : ""}`} style={`width:${pct}%`}></div>
+                    </div>
+                    <span class="pulse-val">
+                      {pts ? <svg width="44" height="16" style="vertical-align:middle;margin-right:4px;"><polyline fill="none" stroke="#14b8a6" stroke-width="1.5" points={pts} /></svg> : null}
+                      {fmtCompact(r.metric_value)} <span class="meta" style="font-size:0.72rem;">{deltaBadge(hist)}</span>
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+            <p class="meta" style="margin-top:0.75rem;font-size:0.78rem;">Source: Hugging Face public download counts.</p>
+          </div>
+        )}
+
+        {pulseGguf.length > 0 && (
+          <div class="card pulse-card">
+            <h2 class="h3">Top Local GGUF Models (Last 30 Days)</h2>
+            <p class="meta" style="margin-top:0.2rem;">Quantized local-inference leaders · snapshot {snapshotDate}</p>
+            <div class="pulse-bars">
+              {pulseGguf.map((r) => {
+                const pct = Math.max(6, Math.round((r.metric_value / maxGguf) * 100));
+                return (
+                  <div class="pulse-row">
+                    <a class="pulse-label" href={r.url ?? "#"} target="_blank" rel="noopener noreferrer" title={r.item_id}>{r.display_name}</a>
+                    <div class="pulse-track">
+                      <div class="pulse-fill pulse-accent" style={`width:${pct}%`}></div>
+                    </div>
+                    <span class="pulse-val">{fmtCompact(r.metric_value)}</span>
+                  </div>
+                );
+              })}
+            </div>
+            <p class="meta" style="margin-top:0.75rem;font-size:0.78rem;">Source: Hugging Face public GGUF download counts.</p>
+          </div>
+        )}
+
+        {pulseGithub.length > 0 && (
+          <div class="card pulse-card">
+            <h2 class="h3">GitHub Local AI Engines &amp; Tools</h2>
+            <p class="meta" style="margin-top:0.2rem;">GitHub stars + recent release downloads (incl. Strata &amp; Project Maya)</p>
+            <div class="pulse-bars">
+              {pulseGithub.map((r) => {
+                const pct = Math.max(6, Math.round((r.metric_value / maxGithub) * 100));
+                const isExp = r.category === "experimental";
+                return (
+                  <div class="pulse-row">
+                    <a class="pulse-label" href={r.url ?? "#"} target="_blank" rel="noopener noreferrer" title={r.notes ?? r.item_id}>{r.display_name}</a>
+                    <div class="pulse-track">
+                      <div class={`pulse-fill ${isExp ? "pulse-accent" : ""}`} style={`width:${pct}%`}></div>
+                    </div>
+                    <span class="pulse-val">{fmtCompact(r.metric_value)} ★</span>
+                  </div>
+                );
+              })}
+            </div>
+            <p class="meta" style="margin-top:0.75rem;font-size:0.78rem;">Source: GitHub public repository &amp; release telemetry.</p>
+          </div>
+        )}
+      </div>
+    )}
+
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:1.25rem;margin-top:1.75rem;">
+      <div class="card" style="padding:1.25rem;">
+        <h2 class="h3">Tracked Engines &amp; Stacks ({recentEngines.length})</h2>
+        <ul style="margin-top:0.75rem;padding-left:1.1rem;display:grid;gap:0.5rem;">
+          {recentEngines.map((e) => (
+            <li>
+              <strong>{e.name}</strong> {e.latest_version ? <code>{e.latest_version}</code> : null}
+              <div class="meta">{e.notes ?? ""}</div>
+            </li>
+          ))}
+        </ul>
+      </div>
+
+      <div class="card" style="padding:1.25rem;">
+        <h2 class="h3">Latest Models &amp; Quants ({recentModels.length})</h2>
+        <ul style="margin-top:0.75rem;padding-left:1.1rem;display:grid;gap:0.5rem;">
+          {recentModels.map((m) => (
+            <li>
+              <strong>{m.display_name}</strong> <code>{m.quant_format}</code> ({m.weight_size_gib} GiB)
+              {m.is_abliterated ? <span class="badge">ABLITERATED</span> : null}
+            </li>
+          ))}
+        </ul>
+      </div>
+
+      <div class="card" style="padding:1.25rem;">
+        <h2 class="h3">Recent Hardware Profiles ({recentHardware.length})</h2>
+        <ul style="margin-top:0.75rem;padding-left:1.1rem;display:grid;gap:0.5rem;">
+          {recentHardware.map((h) => (
+            <li>
+              <strong>{h.vendor} {h.name}</strong> &middot; {h.vram_gib} GB <code>{h.arch}</code>
+            </li>
+          ))}
+        </ul>
+      </div>
+    </div>
+  </section>
+</BaseLayout>
+
+<style>
+  .pulse-card { padding: 1.25rem; }
+  .pulse-bars { display: grid; gap: 0.55rem; margin-top: 1rem; }
+  .pulse-row { display: grid; grid-template-columns: minmax(110px, 145px) 1fr auto; align-items: center; gap: 0.6rem; font-size: 0.86rem; }
+  .pulse-label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--text); text-decoration: none; }
+  .pulse-label:hover { text-decoration: underline; }
+  .pulse-track { height: 14px; background: var(--surface-2); border-radius: 3px; overflow: hidden; }
+  .pulse-fill { height: 100%; background: #6b93b8; border-radius: 3px; }
+  .pulse-accent { background: #14b8a6; }
+  .pulse-val { font-variant-numeric: tabular-nums; font-weight: 600; min-width: 3.4rem; text-align: right; color: var(--text); }
+</style>

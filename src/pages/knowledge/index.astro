@@ -237,49 +237,55 @@ const totalHubs = unifiedHubs.length;
   title="Knowledge Base"
   description="Evidence-linked technical reference for MCP, AI agents, tool calling, agent memory, security, governance, and more. Every claim is linked to its source."
 >
-  <div class="wrap" style="max-width:52rem;">
-    <h1 class="display h1">Knowledge Base</h1>
-    <p class="lead" style="margin-top:0.5rem;margin-bottom:2rem;">
-      A living technical reference where material claims are connected to evidence.
-      The feed answers "what changed" — the knowledge base answers "what is this technology,
-      how does it work, and what should you consider before adopting it."
-    </p>
+  <div class="wrap kb-page">
+    <header class="kb-header">
+      <p class="kicker kicker-accent"><span class="live-dot" style="margin-right:0.5em;"></span>Living reference &middot; evidence-linked</p>
+      <h1 class="display h1">Knowledge Base</h1>
+      <p class="lead" style="margin-top:0.6rem;">
+        A living technical reference where material claims are connected to evidence.
+        The feed answers "what changed" — the knowledge base answers "what is this technology,
+        how does it work, and what should you consider before adopting it."
+      </p>
+      <div class="field kb-filter-field" style="margin-top:1.5rem;max-width:26rem;">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true" style="flex-shrink:0;color:var(--muted);"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg>
+        <input id="kb-filter" type="search" placeholder="Filter topics and entries…" aria-label="Filter knowledge base entries" autocomplete="off" />
+      </div>
+    </header>
 
     <!-- Stats -->
-    <div style="display:flex;gap:1rem;flex-wrap:wrap;margin-bottom:2.5rem;">
-      <div class="card" style="flex:1;min-width:100px;text-align:center;padding:1rem;">
-        <p style="font-size:1.5rem;font-weight:700;">{totalPages}</p>
-        <p class="meta">Pages</p>
-      </div>
-      <div class="card" style="flex:1;min-width:100px;text-align:center;padding:1rem;">
-        <p style="font-size:1.5rem;font-weight:700;">{totalHubs}</p>
-        <p class="meta">Subject hubs</p>
-      </div>
-      <div class="card" style="flex:1;min-width:100px;text-align:center;padding:1rem;">
-        <p style="font-size:1.5rem;font-weight:700;">0</p>
-        <p class="meta">Linked claims</p>
-      </div>
+    <div class="stat-strip" style="margin-top:2rem;">
+      <div class="stat"><p class="stat-value">{totalPages}</p><p class="stat-label">Pages</p></div>
+      <div class="stat"><p class="stat-value">{totalHubs}</p><p class="stat-label">Subject hubs</p></div>
+      <div class="stat"><p class="stat-value">0</p><p class="stat-label">Linked claims</p></div>
     </div>
 
+    <!-- Topic hierarchy quick nav -->
+    <nav class="chip-row kb-quicknav" aria-label="Knowledge topics">
+      {unifiedHubs.map(hub => <a class="chip" href={`/knowledge#${hub.id}`}>{hub.name}</a>)}
+    </nav>
+
     <!-- Unified hub grid: static hubs + D1 knowledge type groups -->
-    <div class="grid-2" style="margin-bottom:3rem;">
+    <div class="kb-hub-grid" style="margin-top:1.5rem;margin-bottom:3rem;">
       {unifiedHubs.map(hub => (
-        <div class="card" id={hub.id}>
-          <h2 style="font-size:1.1rem;margin-bottom:0.35rem;">
-            <a href={`/knowledge#${hub.id}`}>{hub.name}</a>
-            {hub.source === "d1" && (
-              <span class="badge badge-sm badge-ok" style="margin-left:0.4rem;font-size:0.55rem;">TRACE</span>
-            )}
-          </h2>
-          <p class="meta" style="margin-bottom:0.75rem;">{hub.description}</p>
-          <ul style="list-style:none;padding:0;display:flex;flex-direction:column;gap:0.25rem;">
+        <div class="card kb-hub" id={hub.id} data-name={hub.name}>
+          <div class="kb-hub-head">
+            <h2 class="kb-hub-title">
+              <a href={`/knowledge#${hub.id}`}>{hub.name}</a>
+              {hub.source === "d1" && (
+                <span class="badge badge-sm badge-ok kb-trace-badge">TRACE</span>
+              )}
+            </h2>
+            <span class="spec-pill"><span class="spec-pill-label">Entries</span><span class="spec-pill-value">{hub.items.length}</span></span>
+          </div>
+          <p class="meta kb-hub-desc">{hub.description}</p>
+          <ul class="kb-hub-list">
             {hub.items.map(item => (
-              <li style="font-size:0.84rem;">
-                <a href={item.href} style="display:flex;gap:0.4rem;align-items:baseline;">
-                  <span class="badge badge-sm" style="font-size:0.58rem;flex-shrink:0;">{item.badge}</span>
-                  <span>{item.title.length > 90 ? item.title.slice(0, 90) + "…" : item.title}</span>
-                  {item.reviewDue && <span class="badge badge-sm" style="font-size:0.55rem;flex-shrink:0;background:#fff3cd;color:#856404;border-color:#ffc107;">Review due</span>}
-                  {item.reviewRequired && <span class="badge badge-sm" style="font-size:0.55rem;flex-shrink:0;background:#fff3cd;color:#856404;border-color:#ffc107;">Evidence review</span>}
+              <li class="kb-item">
+                <a href={item.href}>
+                  <span class="kb-type-badge">{item.badge}</span>
+                  <span class="kb-item-title">{item.title.length > 90 ? item.title.slice(0, 90) + "…" : item.title}</span>
+                  {item.reviewDue && <span class="badge badge-sm badge-review kb-review-badge">Review due</span>}
+                  {item.reviewRequired && <span class="badge badge-sm badge-review kb-review-badge">Evidence review</span>}
                 </a>
               </li>
             ))}
@@ -289,9 +295,10 @@ const totalHubs = unifiedHubs.length;
     </div>
 
     <!-- How the knowledge base works -->
-    <section class="card" style="padding:1.5rem;background:var(--surface-2);">
+    <section class="card kb-method" style="padding:1.5rem;background:var(--surface-2);">
+      <p style="margin-bottom:1.25rem;">Looking for a release note, security advisory or model card? Search the <a href="/library">Technical Library</a>.</p>
       <h2 style="font-size:1.1rem;margin-bottom:0.75rem;">How the knowledge base works</h2>
-      <div style="display:flex;flex-direction:column;gap:0.5rem;" class="meta">
+      <div class="kb-method-grid meta">
         <p><strong>Not a wiki.</strong> Edits flow through review before publication. No open public editing.</p>
         <p><strong>Evidence-first.</strong> Every material claim must have at least one evidence record. No unsourced assertions.</p>
         <p><strong>Versioned.</strong> Every change produces a version record with a change summary. No silent rewrites.</p>
@@ -303,4 +310,54 @@ const totalHubs = unifiedHubs.length;
       </div>
     </section>
   </div>
+
+  <script>
+    // Progressive enhancement: filter hub entries by visible text.
+    const filterInput = document.getElementById("kb-filter") as HTMLInputElement | null;
+    if (filterInput) {
+      const hubs = Array.from(document.querySelectorAll<HTMLElement>(".kb-hub"));
+      filterInput.addEventListener("input", () => {
+        const query = filterInput.value.trim().toLowerCase();
+        for (const hub of hubs) {
+          let visible = 0;
+          for (const item of Array.from(hub.querySelectorAll<HTMLElement>(".kb-item"))) {
+            const match = !query || (item.textContent ?? "").toLowerCase().includes(query);
+            item.hidden = !match;
+            if (match) visible += 1;
+          }
+          const nameMatch = query !== "" && (hub.dataset.name ?? "").toLowerCase().includes(query);
+          hub.hidden = query !== "" && visible === 0 && !nameMatch;
+        }
+      });
+    }
+  </script>
 </BaseLayout>
+
+<style>
+  .kb-page { max-width: 66rem; }
+  .kb-header { padding-block: 2.25rem 0.5rem; }
+  .kb-header .display { margin-top: 0.6rem; }
+  .kb-filter-field input { font-size: 0.92rem; }
+  .kb-quicknav { margin-top: 1.75rem; }
+  .kb-quicknav .chip { min-height: 32px; font-size: 0.75rem; padding: 0.28rem 0.7rem; }
+
+  .kb-hub-grid { display: grid; gap: 1rem; }
+  @media (min-width: 700px) { .kb-hub-grid { grid-template-columns: 1fr 1fr; } }
+
+  .kb-hub { display: flex; flex-direction: column; scroll-margin-top: 5rem; }
+  .kb-hub-head { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; flex-wrap: wrap; }
+  .kb-hub-title { font-size: 1.08rem; display: flex; align-items: center; flex-wrap: wrap; gap: 0.4rem; }
+  .kb-hub-title a:hover { color: var(--accent); }
+  .kb-trace-badge { font-size: 0.55rem; }
+  .kb-hub-desc { margin: 0.4rem 0 0.85rem; }
+  .kb-hub-list { list-style: none; padding: 0; display: flex; flex-direction: column; }
+  .kb-item + .kb-item { border-top: 1px solid var(--border); }
+  .kb-item a { display: flex; align-items: baseline; gap: 0.55rem; flex-wrap: wrap; padding: 0.5rem 0.15rem; min-height: 40px; font-size: 0.86rem; }
+  .kb-item a:hover .kb-item-title { color: var(--accent); }
+  .kb-type-badge { flex-shrink: 0; font-size: 0.6rem; font-weight: 600; letter-spacing: 0.05em; text-transform: uppercase; color: var(--muted); background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--radius-pill); padding: 0.14em 0.55em; white-space: nowrap; }
+  .kb-review-badge { flex-shrink: 0; font-size: 0.55rem; }
+  .kb-item-title { min-width: 0; overflow-wrap: anywhere; }
+
+  .kb-method-grid { display: grid; gap: 0.6rem; }
+  @media (min-width: 800px) { .kb-method-grid { grid-template-columns: 1fr 1fr; column-gap: 2rem; } }
+</style>

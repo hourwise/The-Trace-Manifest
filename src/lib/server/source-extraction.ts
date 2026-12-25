@@ -34,7 +34,7 @@ export interface HtmlExtractionLink {
 }
 
 export interface HtmlExtractionDiagnostics {
-  extractionMethod: "deterministic_html_v1" | "deterministic_plain_text_v1" | "deterministic_markdown_v1";
+  extractionMethod: "deterministic_html_v2" | "deterministic_plain_text_v1" | "deterministic_markdown_v1";
   inputBytes: number;
   outputCharacters: number;
   blockCount: number;
@@ -110,8 +110,10 @@ export function extractHtmlDocument(
   const metadata = extractMetadata(html);
   const selected = selectContainer(html);
   const removal = removeUntrustedElements(selected.html);
-  const links = extractLinks(removal.html, selected.offset);
-  const candidates = extractBlocks(removal.html, selected.offset);
+  // Removal shortens the text; locators map back to positions in the input.
+  const original = (index: number) => selected.offset + removal.originalIndex[index];
+  const links = extractLinks(removal.html, original);
+  const candidates = extractBlocks(removal.html, original);
   const warnings: string[] = [];
 
   if (selected.kind === "document") warnings.push("No article or main container was found; the document body was used.");
@@ -163,7 +165,7 @@ export function extractHtmlDocument(
     blocks: retained,
     text,
     diagnostics: {
-      extractionMethod: "deterministic_html_v1",
+      extractionMethod: "deterministic_html_v2",
       inputBytes: new TextEncoder().encode(html).byteLength,
       outputCharacters: text.length,
       blockCount: retained.length,
@@ -180,15 +182,40 @@ function boundedPositive(value: number | undefined, fallback: number): number {
   return Number.isInteger(value) && (value as number) > 0 ? Math.min(value as number, 500_000) : fallback;
 }
 
+/**
+ * The page's primary heading marks its main content. When an `<article>` or
+ * `<main>` holds the first `<h1>` of the eligible content (outside the
+ * elements extraction removes: scripts, navigation, headers, comments, ...),
+ * that container is used, so a related-post `<article>` card is never chosen
+ * over a `<main>` article body. Otherwise the first non-empty article, main or
+ * body is used, as before.
+ */
 function selectContainer(html: string): ContainerSelection {
-  for (const kind of ["article", "main", "body"] as const) {
-    const match = html.match(new RegExp(`<${kind}\\b[^>]*>([\\s\\S]*?)<\\/${kind}\\s*>`, "i"));
-    if (match && match[1].trim()) {
-      const start = match.index ?? 0;
-      return { kind, html: match[1], offset: start + match[0].indexOf(match[1]) };
+  const eligible = removeUntrustedElements(html);
+  const filteredHeading = eligible.html.search(/<h1\b/i);
+  const heading = filteredHeading >= 0 ? eligible.originalIndex[filteredHeading] : -1;
+  if (heading >= 0) {
+    for (const kind of ["article", "main"] as const) {
+      for (const match of html.matchAll(containerPattern(kind, "gi"))) {
+        const start = match.index ?? 0;
+        if (match[1].trim() && heading > start && heading < start + match[0].length) return containerSelection(kind, match);
+      }
     }
   }
+  for (const kind of ["article", "main", "body"] as const) {
+    const match = html.match(containerPattern(kind, "i"));
+    if (match && match[1].trim()) return containerSelection(kind, match);
+  }
   return { kind: "document", html, offset: 0 };
+}
+
+function containerPattern(kind: "article" | "main" | "body", flags: string): RegExp {
+  return new RegExp(`<${kind}\\b[^>]*>([\\s\\S]*?)<\\/${kind}\\s*>`, flags);
+}
+
+function containerSelection(kind: "article" | "main" | "body", match: RegExpMatchArray): ContainerSelection {
+  const start = match.index ?? 0;
+  return { kind, html: match[1], offset: start + match[0].indexOf(match[1]) };
 }
 
 function extractMetadata(html: string): Metadata {
@@ -272,19 +299,48 @@ function extractTimeDate(html: string): string | null {
   return match ? cleanText(match[1]) || null : null;
 }
 
-function removeUntrustedElements(html: string): { html: string; removedElements: Record<string, number> } {
+/**
+ * Replaces each removed element with one space, as before, and records for
+ * every character of the result its position in the input (`originalIndex`,
+ * with one extra entry for the end), so locators address the input HTML.
+ */
+function removeUntrustedElements(html: string): { html: string; removedElements: Record<string, number>; originalIndex: number[] } {
   const removedElements: Record<string, number> = {};
-  let result = html.replace(/<!--[\s\S]*?-->/g, " ");
+  let result = html;
+  let originalIndex = Array.from({ length: html.length + 1 }, (_, index) => index);
+  const remove = (pattern: RegExp): number => {
+    let text = "";
+    const index: number[] = [];
+    let last = 0;
+    let count = 0;
+    for (const match of result.matchAll(pattern)) {
+      const start = match.index ?? 0;
+      text += result.slice(last, start) + " ";
+      for (let position = last; position < start; position++) index.push(originalIndex[position]);
+      index.push(originalIndex[start]);
+      last = start + match[0].length;
+      count++;
+    }
+    text += result.slice(last);
+    for (let position = last; position <= result.length; position++) index.push(originalIndex[position]);
+    result = text;
+    originalIndex = index;
+    return count;
+  };
+  remove(/<!--[\s\S]*?-->/g);
   for (const tag of ["script", "style", "noscript", "svg", "template", "canvas", "iframe", "object", "embed", "nav", "header", "footer", "aside", "form"]) {
-    const pattern = new RegExp(`<${tag}\\b[^>]*>[\\s\\S]*?<\\/${tag}\\s*>`, "gi");
-    const matches = result.match(pattern) ?? [];
-    if (matches.length > 0) removedElements[tag] = matches.length;
-    result = result.replace(pattern, " ");
+    const count = remove(new RegExp(`<${tag}\\b[^>]*>[\\s\\S]*?<\\/${tag}\\s*>`, "gi"));
+    if (count > 0) removedElements[tag] = count;
   }
-  return { html: result, removedElements };
+  return { html: result, removedElements, originalIndex };
 }
 
-function extractBlocks(html: string, offset: number): HtmlExtractionBlock[] {
+/** The input range of a match in the filtered text; a match never ends on a removal space. */
+function originalRange(original: (index: number) => number, start: number, length: number): { sourceStart: number; sourceEnd: number } {
+  return { sourceStart: original(start), sourceEnd: original(start + length - 1) + 1 };
+}
+
+function extractBlocks(html: string, original: (index: number) => number): HtmlExtractionBlock[] {
   const blocks: HtmlExtractionBlock[] = [];
   const pattern = /<(h[1-6]|p|li|blockquote|pre|td|th)\b[^>]*>([\s\S]*?)<\/\1\s*>/gi;
   for (const match of html.matchAll(pattern)) {
@@ -294,8 +350,7 @@ function extractBlocks(html: string, offset: number): HtmlExtractionBlock[] {
       .replace(/<[^>]+>/g, " ");
     const text = cleanText(rawText);
     if (!text) continue;
-    const sourceStart = offset + (match.index ?? 0);
-    const sourceEnd = sourceStart + match[0].length;
+    const { sourceStart, sourceEnd } = originalRange(original, match.index ?? 0, match[0].length);
     const tag = match[1].toLowerCase();
     const headingLevel = tag.startsWith("h") ? Number(tag.slice(1)) : undefined;
     blocks.push({
@@ -309,12 +364,14 @@ function extractBlocks(html: string, offset: number): HtmlExtractionBlock[] {
   }
   if (blocks.length === 0) {
     const text = cleanText(html.replace(/<[^>]+>/g, " "));
-    if (text) blocks.push({ kind: "other", text, sourceStart: offset, sourceEnd: offset + html.length, locator: `html:${offset}-${offset + html.length}` });
+    const sourceStart = original(0);
+    const sourceEnd = original(html.length);
+    if (text) blocks.push({ kind: "other", text, sourceStart, sourceEnd, locator: `html:${sourceStart}-${sourceEnd}` });
   }
   return blocks;
 }
 
-function extractLinks(html: string, offset: number): HtmlExtractionLink[] {
+function extractLinks(html: string, original: (index: number) => number): HtmlExtractionLink[] {
   const links: HtmlExtractionLink[] = [];
   const pattern = /<a\b([^>]*)>([\s\S]*?)<\/a\s*>/gi;
   for (const match of html.matchAll(pattern)) {
@@ -322,8 +379,7 @@ function extractLinks(html: string, offset: number): HtmlExtractionLink[] {
     const href = attributes.href?.trim();
     if (!href) continue;
     const text = cleanText(match[2].replace(/<[^>]+>/g, " "));
-    const sourceStart = offset + (match.index ?? 0);
-    const sourceEnd = sourceStart + match[0].length;
+    const { sourceStart, sourceEnd } = originalRange(original, match.index ?? 0, match[0].length);
     links.push({ href, text, sourceStart, sourceEnd, locator: `html:${sourceStart}-${sourceEnd}` });
   }
   return links;

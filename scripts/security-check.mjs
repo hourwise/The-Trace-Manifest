@@ -1,6 +1,7 @@
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { extname, join, relative } from "node:path";
-import { execFileSync } from "node:child_process";
+import { HISTORY_SECRET_PATTERNS, scanGitHistory } from "./history-scan.mjs";
+import { cronScheduleFailures } from "./cron-config-guard.mjs";
 
 const root = process.cwd();
 const failures = [];
@@ -33,7 +34,12 @@ forbid(/api\.deepseek\.com/i, "direct provider URL outside the server adapter", 
 forbid(/DeepSeekProvider/, "provider adapter imported outside the model gateway", (path) => isRuntimeSource(path) && !["src/ai/providers/deepseek.ts", "src/ai/trace-model-gateway.ts"].includes(path));
 forbid(/ADMIN_API_TOKEN|MASTER_ADMIN_TOKEN|X-Session-Id/i, "retired authentication or quota-bypass contract", isRuntimeSource);
 forbid(/sessionStorage|localStorage/i, "browser persistence is forbidden in admin or AI paths", (path) => path.startsWith("src/pages/admin") || path.startsWith("src/pages/api"));
-forbid(/Access-Control-Allow-Origin["']?\s*[:=]\s*["']\*/i, "wildcard CORS policy");
+// Any site may read these: published data only, no sign-in, no write methods.
+const PUBLIC_READ_ONLY_FEEDS = ["src/pages/api/v1/feed.json.ts", "src/pages/api/v1/library.json.ts"];
+for (const path of PUBLIC_READ_ONLY_FEEDS) {
+  if (/export const (?:POST|PUT|PATCH|DELETE|ALL)\b/.test(sources.get(path) ?? "")) failures.push(`public feed must stay read-only: ${path}`);
+}
+forbid(/Access-Control-Allow-Origin["']?\s*[:=]\s*["']\*/i, "wildcard CORS policy", (path) => !PUBLIC_READ_ONLY_FEEDS.includes(path));
 // A provider key may be delimited by punctuation or whitespace, but must not be
 // inferred from an ordinary word or filename such as "desk-03-...".
 const providerSecretPattern = /(?<![A-Za-z0-9_-])sk-[A-Za-z0-9_-]{20,}/;
@@ -53,29 +59,22 @@ for (const table of ["ai_requests", "ai_budget_reservations", "ai_usage_ledger",
   if (!migration.includes(`CREATE TABLE IF NOT EXISTS ${table}`)) failures.push(`durable control table is missing: ${table}`);
 }
 
-// STOP-BURN guard: every Worker trigger section must declare an empty Cron list
-// until the scheduler activation mission deliberately removes this check.
-const workerConfig = readFileSync(join(root, "wrangler.worker.toml"), "utf8");
-const triggerSections = [...workerConfig.matchAll(/^\[((?:env\.[A-Za-z0-9_-]+\.)?triggers)\]\s*\r?\n\s*crons\s*=\s*\[([^\]]*)\]/gm)];
-if (!triggerSections.some(([, section]) => section === "triggers")) failures.push("wrangler.worker.toml must declare top-level [triggers] crons = [] during STOP-BURN");
-for (const [, section, crons] of triggerSections) {
-  if (crons.replace(/#[^\n]*/g, "").trim() !== "") failures.push(`STOP-BURN: ${section} declares Cron schedules in wrangler.worker.toml`);
-}
+// STOP-BURN guard: every Worker trigger section must declare an empty Cron list.
+failures.push(...cronScheduleFailures(readFileSync(join(root, "wrangler.worker.toml"), "utf8")));
 
-try {
-  const history = execFileSync("git", ["log", "-p", "--all", "--no-ext-diff", "--", ".", ":!package-lock.json"], {
-    cwd: root, encoding: "utf8", maxBuffer: 64 * 1024 * 1024,
-  });
-  const secretPatterns = [
-    /(?<![A-Za-z0-9_-])sk-[A-Za-z0-9_-]{32,}/,
-    /gh[pousr]_[A-Za-z0-9]{36,}/,
-    /AKIA[0-9A-Z]{16}/,
-    /-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----/,
-  ];
-  for (const pattern of secretPatterns) if (pattern.test(history)) failures.push(`secret-shaped value found in Git history: ${pattern}`);
-} catch (error) {
-  failures.push(`Git history scan could not run: ${error instanceof Error ? error.message : String(error)}`);
+const history = await scanGitHistory({ cwd: root });
+if (!history.ok) failures.push(`Git history scan incomplete: ${history.failure}`);
+for (const index of history.findings) {
+  failures.push(`secret-shaped value found in Git history: ${HISTORY_SECRET_PATTERNS[index]}`);
 }
+console.log(
+  `Git history scan (${history.ok ? "complete" : "incomplete"}): ${history.bytesReceived} stdout bytes received, `
+  + `${history.bytesExamined} examined across ${history.linesExamined} output lines, `
+  + `${history.commitsExamined} commit headers, ${history.binaryPlaceholders} binary placeholders, `
+  + `${history.reachableBlobsExamined} complete reachable blobs read.`,
+);
+if (history.ok) console.log(`Selected history included ${history.mergeCommitsTraversed} merge commits.`);
+console.log("Scope: local path-selected Git patch output and metadata. Merge diffs, binary contents, and package-lock.json patches are excluded.");
 
 if (failures.length) {
   console.error(failures.map((failure) => `- ${failure}`).join("\n"));

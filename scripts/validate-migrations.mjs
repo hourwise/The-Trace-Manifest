@@ -88,11 +88,15 @@ try {
   db.exec(readFileSync("db/migration-0068-v1-freshness-review.sql", "utf8"));
   db.exec(readFileSync("db/migration-0069-trace-d1-reverse-membership-index.sql", "utf8"));
   db.exec(readFileSync("db/migration-0071-trace-v1-bounded-activation.sql", "utf8"));
+  db.exec(readFileSync("db/migration-0072-trace-v1-scheduler-leases.sql", "utf8"));
   db.exec(readFileSync("db/migration-0073-assertion-governance.sql", "utf8"));
   db.exec(readFileSync("db/migration-0074-assertion-reviewer-governance.sql", "utf8"));
   db.exec(readFileSync("db/migration-0075-claim-extraction-run-ledger.sql", "utf8"));
   db.exec(readFileSync("db/migration-0076-evidence-library-governance.sql", "utf8"));
   db.exec(readFileSync("db/migration-0077-editorial-source-identity.sql", "utf8"));
+  db.exec(readFileSync("db/migration-0080-local-news-import.sql", "utf8"));
+  db.exec(readFileSync("db/migration-0082-local-knowledge-import.sql", "utf8"));
+  db.exec(readFileSync("db/migration-0083-hardware-model-engram-matrix.sql", "utf8"));
   // 0077 must also apply where 0069 already created the reverse membership index.
   db.exec(readFileSync("db/migration-0069-trace-d1-reverse-membership-index.sql", "utf8"));
   const clusterColumns = new Set(db.prepare("PRAGMA table_info(story_clusters)").all().map((row) => row.name));
@@ -144,9 +148,27 @@ try {
     "knowledge_revision_evidence_snapshots",
     "assertion_governance_events", "assertion_governance_recalculation_jobs",
     "claim_extraction_runs", "claim_extraction_run_items", "claim_extraction_run_effects",
+    "cron_scheduler_leases",
+    "knowledge_import_batches", "knowledge_import_items",
+    "inference_engines", "model_variants", "hardware_profiles", "verified_benchmarks",
   ];
   const tables = new Set(db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all().map((row) => row.name));
   for (const table of requiredTables) if (!tables.has(table)) throw new Error(`Missing table ${table}`);
+
+  const engramColumns = {
+    inference_engines: ["id", "slug", "name", "repo_url", "latest_version", "supported_backends_json", "supported_formats_json", "setup_guide_slug", "notes", "updated_at"],
+    model_variants: ["id", "model_family", "display_name", "total_params_b", "active_params_b", "is_moe", "quant_format", "weight_size_gib", "max_context", "is_abliterated", "tags_json", "licence", "hf_repo", "hf_revision", "recommended_engine_slug", "source_hash", "updated_at"],
+    hardware_profiles: ["id", "slug", "name", "vendor", "arch", "vram_gib", "bandwidth_gbps", "fp16_tflops", "tdp_watts", "supports_cuda13", "supports_fp8", "notes", "updated_at"],
+    verified_benchmarks: ["id", "hardware_slug", "engine_slug", "model_variant_id", "context_tokens", "prefill_tps", "decode_tps", "vram_used_gib", "ram_used_gib", "source_label", "measured_at"],
+  };
+  for (const [table, columns] of Object.entries(engramColumns)) {
+    const actual = new Set(db.prepare(`PRAGMA table_info(${table})`).all().map((row) => row.name));
+    for (const column of columns) if (!actual.has(column)) throw new Error(`Missing ${table}.${column}`);
+  }
+  const engramIndexes = new Set(db.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND name LIKE 'idx_%engram%' OR name LIKE 'idx_verified_benchmarks%' OR name LIKE 'idx_model_variants%' OR name LIKE 'idx_hardware_profiles%' OR name LIKE 'idx_inference_engines%'").all().map((row) => row.name));
+  for (const index of ["idx_model_variants_family_quant", "idx_verified_benchmarks_hardware_model", "idx_verified_benchmarks_engine"]) {
+    if (!engramIndexes.has(index)) throw new Error(`Missing engram index ${index}`);
+  }
 
   const embeddingItemColumns = new Set(db.prepare("PRAGMA table_info(knowledge_embedding_index_items)").all().map((row) => row.name));
   for (const column of ["confirmation_attempt_count"]) {
@@ -244,8 +266,12 @@ try {
     if (!jobColumns.has(column)) throw new Error(`Missing ingestion job outcome column ${column}`);
   }
   const cronColumns = new Set(db.prepare("PRAGMA table_info(cron_runs)").all().map((row) => row.name));
-  for (const column of ["items_failed", "items_rejected", "items_skipped", "outcome_detail"]) {
+  for (const column of ["items_failed", "items_rejected", "items_skipped", "outcome_detail", "scheduler_lease_id"]) {
     if (!cronColumns.has(column)) throw new Error(`Missing cron outcome column ${column}`);
+  }
+  const activeLeaseIndexSql = db.prepare("SELECT sql FROM sqlite_master WHERE type = 'index' AND name = 'idx_cron_scheduler_leases_active_job'").get()?.sql ?? "";
+  if (!activeLeaseIndexSql.includes("WHERE status = 'active'")) {
+    throw new Error("Scheduler lease active-job uniqueness is missing");
   }
   const feedItemColumns = new Set(db.prepare("PRAGMA table_info(feed_items)").all().map((row) => row.name));
   for (const column of ["source_language", "detected_language", "original_title", "original_content_hash", "translation_status"]) {
@@ -330,6 +356,66 @@ try {
     db.prepare("INSERT INTO ai_requests (request_id, idempotency_key_hash, task_type, state, attempt_count) VALUES (?, ?, 'ask_trace', 'received', 2)").run("request-2", "idem-2");
   } catch { constraintHeld = true; }
   if (!constraintHeld) throw new Error("AI attempt-count constraint did not hold");
+
+  // TRACE-S3-IMPORT: local knowledge import staging stays pending and unique.
+  const importBatchColumns = new Set(db.prepare("PRAGMA table_info(knowledge_import_batches)").all().map((row) => row.name));
+  for (const column of ["batch_id", "local_run_id", "schema_version", "items_sha256", "batch_checksum",
+    "producer_json", "operator_identity", "item_count", "accepted_count", "duplicate_count", "status", "receipt_json", "received_at"]) {
+    if (!importBatchColumns.has(column)) throw new Error(`Missing knowledge import batch column ${column}`);
+  }
+  const importItemColumns = new Set(db.prepare("PRAGMA table_info(knowledge_import_items)").all().map((row) => row.name));
+  for (const column of ["batch_id", "item_id", "idempotency_key", "record_type", "proposed_action",
+    "canonical_url", "normalized_hash", "payload_json", "review_state", "reviewer_required", "created_at"]) {
+    if (!importItemColumns.has(column)) throw new Error(`Missing knowledge import item column ${column}`);
+  }
+  const importIndexes = new Set(db.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'knowledge_import_items'").all().map((row) => row.name));
+  if (!importIndexes.has("idx_knowledge_import_items_batch")) throw new Error("knowledge import item batch index is missing");
+  if (!importIndexes.has("idx_knowledge_import_items_review")) throw new Error("knowledge import item review index is missing");
+  db.prepare(`
+    INSERT INTO knowledge_import_batches
+      (batch_id, local_run_id, schema_version, items_sha256, batch_checksum, producer_json, operator_identity, item_count, receipt_json)
+    VALUES ('TRACE-KNOW-VALIDATION-0001', 'run-validation', 'trace-know-batch-v1', ?, ?, '{"system":"validation"}', 'operator@example.test', 1, '{}')
+  `).run("0".repeat(64), "1".repeat(64));
+  const importBatchDefaults = db.prepare("SELECT status, accepted_count, duplicate_count, received_at FROM knowledge_import_batches WHERE batch_id = 'TRACE-KNOW-VALIDATION-0001'").get();
+  if (importBatchDefaults?.status !== "received" || importBatchDefaults.accepted_count !== 0 || importBatchDefaults.duplicate_count !== 0 || !importBatchDefaults.received_at) {
+    throw new Error("knowledge import batch did not default to a received durable receipt");
+  }
+  db.prepare(`
+    INSERT INTO knowledge_import_items
+      (batch_id, item_id, idempotency_key, record_type, proposed_action, canonical_url, normalized_hash, payload_json)
+    VALUES ('TRACE-KNOW-VALIDATION-0001', 'TRACE-KNOW-VALIDATION-0001:1', ?, 'catalogue_record', 'create', 'https://example.com/model-card', ?, '{}')
+  `).run("2".repeat(64), "3".repeat(64));
+  const importItemDefaults = db.prepare("SELECT review_state, reviewer_required, created_at FROM knowledge_import_items WHERE idempotency_key = ?").get("2".repeat(64));
+  if (importItemDefaults?.review_state !== "pending" || importItemDefaults.reviewer_required !== 1 || !importItemDefaults.created_at) {
+    throw new Error("imported knowledge did not stage as pending with a required reviewer");
+  }
+  let importStageConstraintHeld = false;
+  try {
+    db.prepare(`
+      INSERT INTO knowledge_import_items
+        (batch_id, item_id, idempotency_key, record_type, proposed_action, canonical_url, normalized_hash, payload_json, review_state, reviewer_required)
+      VALUES ('TRACE-KNOW-VALIDATION-0001', 'TRACE-KNOW-VALIDATION-0001:2', ?, 'catalogue_record', 'create', 'https://example.com/self-publishing', ?, '{}', 'approved', 0)
+    `).run("4".repeat(64), "5".repeat(64));
+  } catch { importStageConstraintHeld = true; }
+  if (!importStageConstraintHeld) throw new Error("imported knowledge could self-approve or drop the reviewer requirement");
+  let importKeyUniquenessHeld = false;
+  try {
+    db.prepare(`
+      INSERT INTO knowledge_import_items
+        (batch_id, item_id, idempotency_key, record_type, proposed_action, canonical_url, normalized_hash, payload_json)
+      VALUES ('TRACE-KNOW-VALIDATION-0001', 'TRACE-KNOW-VALIDATION-0001:3', ?, 'catalogue_record', 'create', 'https://example.com/retry-copy', ?, '{}')
+    `).run("2".repeat(64), "6".repeat(64));
+  } catch { importKeyUniquenessHeld = true; }
+  if (!importKeyUniquenessHeld) throw new Error("a replayed import item key could duplicate a staged row");
+  let importBatchIdUniquenessHeld = false;
+  try {
+    db.prepare(`
+      INSERT INTO knowledge_import_batches
+        (batch_id, local_run_id, schema_version, items_sha256, batch_checksum, producer_json, operator_identity, item_count, receipt_json)
+      VALUES ('TRACE-KNOW-VALIDATION-0001', 'run-conflict', 'trace-know-batch-v1', ?, ?, '{"system":"validation"}', 'operator@example.test', 1, '{}')
+    `).run("7".repeat(64), "8".repeat(64));
+  } catch { importBatchIdUniquenessHeld = true; }
+  if (!importBatchIdUniquenessHeld) throw new Error("a conflicting batch could overwrite an accepted batch identity");
 
   const quickCheck = db.prepare("PRAGMA quick_check").get();
   if (quickCheck.quick_check !== "ok") throw new Error(`SQLite quick check failed: ${quickCheck.quick_check}`);

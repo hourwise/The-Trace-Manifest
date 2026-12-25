@@ -17,8 +17,8 @@ project:
   name: The Trace Manifest
   category: products
   status: live
-  statusLabel: Live public site — controlled rollout
-  summary: "An AI news and analysis site that tracks what changed in AI, how credible the claims are and what is worth using, with sources behind every item. It is live, with some features still in a controlled rollout."
+  statusLabel: Live public site
+  summary: "An AI news and reference site that tracks what changed in AI, how credible the claims are and what is worth using, with sources behind every item. It includes a searchable technical library, hardware and model guides, and a question desk that answers from its own evidence."
   parentProject: null
   relatedProjects:
     - fates
@@ -26,13 +26,13 @@ project:
     - mnemosyne
     - horae
     - trace-capture
-  lastReviewed: 2026-11-28
+  lastReviewed: 2026-12-25
 repository:
   role: primary
 web:
   state: live
   urls:
-    - https://www.thetracemanifest.com
+    - https://thetracemanifest.com
 publication:
   eligible: false
   notes: Requires explicit PCGsoft review.

@@ -3,7 +3,12 @@ export interface OriginPolicyEnvironment {
   TRACE_ALLOWED_ORIGINS?: string;
 }
 
-const PRODUCTION_ORIGIN = "https://thetracemanifest.com";
+const PRODUCTION_ORIGINS = [
+  "https://thetracemanifest.com",
+  "https://www.thetracemanifest.com",
+  "https://thetracemanifest.uk",
+  "https://www.thetracemanifest.uk",
+];
 const DEVELOPMENT_ORIGINS = ["http://localhost:4321", "http://127.0.0.1:4321"];
 
 function normaliseOrigin(value: string): string | null {
@@ -17,12 +22,12 @@ function normaliseOrigin(value: string): string | null {
 }
 
 export function allowedOrigins(env: OriginPolicyEnvironment = {}): ReadonlySet<string> {
-  if (env.TRACE_ENVIRONMENT === "production") return new Set([PRODUCTION_ORIGIN]);
+  if (env.TRACE_ENVIRONMENT === "production") return new Set(PRODUCTION_ORIGINS);
   const configured = (env.TRACE_ALLOWED_ORIGINS ?? "")
     .split(",")
     .map(normaliseOrigin)
     .filter((origin): origin is string => origin !== null);
-  const origins = new Set<string>(configured.length > 0 ? configured : [PRODUCTION_ORIGIN]);
+  const origins = new Set<string>(configured.length > 0 ? configured : PRODUCTION_ORIGINS);
   if (env.TRACE_ENVIRONMENT === "development") DEVELOPMENT_ORIGINS.forEach((origin) => origins.add(origin));
   return origins;
 }

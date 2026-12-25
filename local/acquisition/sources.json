@@ -1,0 +1,9 @@
+[
+  {"kind":"github","repo":"ggml-org/llama.cpp"},
+  {"kind":"github","repo":"vllm-project/vllm"},
+  {"kind":"github","repo":"ollama/ollama"},
+  {"kind":"github","repo":"BerriAI/litellm"},
+  {"kind":"github","repo":"huggingface/transformers"},
+  {"kind":"huggingface","repo":"unsloth/Qwen3.5-9B-GGUF"},
+  {"kind":"huggingface","repo":"Qwen/Qwen3.5-9B"}
+]

@@ -1,0 +1,27 @@
+---
+import BaseLayout from "../../layouts/BaseLayout.astro";
+import { getTechnicalRecord, RECORD_LABELS } from "../../lib/server/technical-library";
+
+export const prerender = false;
+const id = /^\d{1,9}$/.test(Astro.params.id ?? "") ? Number(Astro.params.id) : 0;
+const record = id ? await getTechnicalRecord(Astro.locals.runtime.env.DB, id).catch(() => null) : null;
+if (!record) return new Response(null, { status: 404, statusText: "Not found" });
+const origin = record.reviewed ? "Approved by a TRACE editor." : "Recorded automatically from the official source. Not reviewed by an editor.";
+---
+
+<BaseLayout title={`${record.title} — Technical Library`} description={record.summary}>
+  <article class="wrap" style="max-width:44rem;padding-top:1.5rem;">
+    <p class="meta"><a href="/library">Technical Library</a> · <a href={`/library?type=${record.record}`}>{RECORD_LABELS[record.record]}</a> · <time datetime={record.publishedAt}>{record.publishedAt.slice(0, 10)}</time></p>
+    <h1 style="overflow-wrap:anywhere;">{record.title}</h1>
+    {record.supersededBy && <p><strong>Replaced by version {record.supersededBy}.</strong> <a href={`/library?project=${record.project}&type=release`}>See all releases</a></p>}
+    <p class="lead">{record.summary}</p>
+    <p style="margin-top:1rem;"><a class="btn btn-primary" href={record.url} rel="noopener noreferrer">Read the source ↗</a></p>
+    <h2 class="h3" style="margin-top:2rem;">What the source says</h2>
+    <ul>
+      {record.facts.map((fact) => (
+        <li style="margin-bottom:0.9rem;">{fact.claim}<br /><q class="meta" cite={record.url}>{fact.quote}</q></li>
+      ))}
+    </ul>
+    <p class="meta" style="margin-top:2rem;">Source: {record.sourceName}. {origin}{record.project && <> · <a href={`/library?project=${record.project}`}>More from {record.project}</a></>}</p>
+  </article>
+</BaseLayout>

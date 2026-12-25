@@ -63,9 +63,20 @@ export type SourceObservationClassification =
   | "transport_only_drift"
   | "unchanged";
 
-export type SourceCaptureErrorCode = "invalid_input" | "storage_not_permitted" | "body_too_large" | "r2_write_failed" | "database_write_failed" | "review_trigger_failed";
+export type SourceCaptureErrorCode = "invalid_input" | "storage_not_permitted" | "body_too_large" | "r2_write_failed" | "database_write_failed" | "review_trigger_failed" | "storage_reconciliation_required";
+
+/** Bounded identities an authorised reconciliation needs: which version may
+ *  have committed, and which preserved attempt objects it would reference. */
+export interface SourceCaptureReconciliation {
+  sourceDocumentId: string;
+  sourceDocumentVersionId: string;
+  r2OriginalKey: string | null;
+  r2ExtractedKey: string | null;
+  cause: string;
+}
 
 export class SourceCaptureError extends Error {
+  reconciliation?: SourceCaptureReconciliation;
   constructor(message: string, readonly code: SourceCaptureErrorCode, readonly status: 400 | 413 | 500 = 400) {
     super(message);
     this.name = "SourceCaptureError";
@@ -132,11 +143,13 @@ export async function captureAdmittedSource(
     ? { mediaKind: "html", body: input.body, extraction: input.extraction, canonicalUrl }
     : { mediaKind: input.mediaKind, body: input.body, extraction: input.extraction });
   const normalizedContentHash = normalized.normalizedContentHash;
-  // The legacy table uniqueness key is (source_document_id, content_hash).
-  // Qualify its v2 compatibility value so an identical legacy/v1 transport
-  // cannot block a distinct semantics-qualified version. transport_hash keeps
-  // the exact response-byte identity.
-  const versionContentHash = await sha256(`${SOURCE_HASH_SEMANTICS_VERSION}:${transportHash}`);
+  // The table's only uniqueness key is (source_document_id, content_hash). A
+  // version is identified by (source document, hash semantics, normalized
+  // content), so the compatibility value is derived from exactly that: the same
+  // transport bytes normalized under a newer policy are a distinct version and
+  // must not collide with the earlier one. Earlier rows keep their
+  // transport-derived value; transport_hash keeps the response-byte identity.
+  const versionContentHash = await sha256(`${SOURCE_HASH_SEMANTICS_VERSION}:${normalizedContentHash}`);
   const sourceDocumentId = `source-${canonicalUrlHash}`;
   const existingVersion = await env.DB.prepare(`
     SELECT id, r2_original_key, r2_extracted_key, extraction_status
@@ -173,8 +186,12 @@ export async function captureAdmittedSource(
   const extractionStatus = shouldStoreBody
     ? (input.extraction.extractionState === "extracted" ? "captured" : "metadata_only")
     : (existingVersion?.extraction_status ?? "metadata_only");
-  const r2OriginalKey = existingVersion?.r2_original_key ?? (shouldStoreBody ? `knowledge/${canonicalUrlHash}/versions/${transportHash}/original` : null);
-  const r2ExtractedKey = existingVersion?.r2_extracted_key ?? (shouldStoreBody ? `knowledge/${canonicalUrlHash}/versions/${transportHash}/extracted.json` : null);
+  // A new version's artifacts are written under keys unique to this attempt,
+  // so no attempt can overwrite, or later clean up, another version's or
+  // another attempt's objects. Existing versions keep the keys they recorded.
+  const attemptPrefix = `knowledge/${canonicalUrlHash}/versions/${normalizedContentHash}/${crypto.randomUUID()}`;
+  const r2OriginalKey = existingVersion?.r2_original_key ?? (shouldStoreBody ? `${attemptPrefix}/original` : null);
+  const r2ExtractedKey = existingVersion?.r2_extracted_key ?? (shouldStoreBody ? `${attemptPrefix}/extracted.json` : null);
   const idempotencyKey = existingVersion ? (r2OriginalKey ? `r2-put:${sourceDocumentVersionId}` : null) : (shouldStoreBody ? `r2-put:${sourceDocumentVersionId}` : null);
   const extractedBody = JSON.stringify(input.extraction);
   const retrievedAt = input.retrievedAt ?? new Date().toISOString();
@@ -200,11 +217,16 @@ export async function captureAdmittedSource(
         },
       });
     } catch {
+      // Nothing references these attempt-unique keys before the metadata batch.
       await env.RAW_STORE.delete([r2OriginalKey!, r2ExtractedKey!]).catch(() => undefined);
       throw new SourceCaptureError("The source could not be written to private storage.", "r2_write_failed", 500);
     }
   }
 
+  // Once the metadata batch is dispatched it may commit at any later time, even
+  // after it has reported an error, so this attempt's objects are never
+  // deleted after that point: an absent reference is not proof of non-commit.
+  let batchDispatched = false;
   try {
     const statements = [
       env.DB.prepare(`
@@ -288,10 +310,41 @@ export async function captureAdmittedSource(
         VALUES (?, 'r2_put', 'source_document_version', ?, ?, ?)
       `).bind(`operation-${idempotencyKey}`, sourceDocumentVersionId, transportHash, idempotencyKey));
     }
+    batchDispatched = true;
     await env.DB.batch(statements);
-  } catch {
+  } catch (error) {
+    if (shouldStoreBody && batchDispatched) {
+      throw reconciliationRequired(
+        "The source metadata outcome is uncertain; its private artifacts were preserved for reconciliation.",
+        { sourceDocumentId, sourceDocumentVersionId, r2OriginalKey, r2ExtractedKey, cause: boundedCause(error) },
+      );
+    }
+    // Not dispatched: nothing can reference this attempt's unique keys.
     if (shouldStoreBody) await env.RAW_STORE.delete([r2OriginalKey!, r2ExtractedKey!]).catch(() => undefined);
     throw new SourceCaptureError("The source metadata could not be recorded.", "database_write_failed", 500);
+  }
+
+  // A concurrent attempt may have committed this same version first; its keys
+  // are the version's. This attempt's own objects are then unreferenced.
+  let storedOriginalKey = r2OriginalKey;
+  let storedExtractedKey = r2ExtractedKey;
+  if (shouldStoreBody) {
+    const committed = await env.DB.prepare(
+      "SELECT r2_original_key, r2_extracted_key FROM source_document_versions WHERE id = ?",
+    ).bind(sourceDocumentVersionId).first<{ r2_original_key: string | null; r2_extracted_key: string | null }>().catch(() => null);
+    if (!committed) {
+      throw reconciliationRequired(
+        "The committed source version could not be confirmed; its private artifacts were preserved for reconciliation.",
+        { sourceDocumentId, sourceDocumentVersionId, r2OriginalKey, r2ExtractedKey, cause: "committed_version_unconfirmed" },
+      );
+    }
+    if (committed.r2_original_key !== r2OriginalKey) {
+      // The batch completed and the version holds another attempt's keys, so
+      // this attempt's own unique keys can never be referenced.
+      await env.RAW_STORE.delete([r2OriginalKey!, r2ExtractedKey!]).catch(() => undefined);
+      storedOriginalKey = committed.r2_original_key;
+      storedExtractedKey = committed.r2_extracted_key;
+    }
   }
 
   if (!existingVersion || input.replayEvidenceReview) {
@@ -315,8 +368,23 @@ export async function captureAdmittedSource(
     sourceDocumentId, sourceDocumentVersionId, canonicalUrlHash,
     contentHash: transportHash, transportHash, normalizedContentHash,
     hashSemanticsVersion: SOURCE_HASH_SEMANTICS_VERSION,
-    r2OriginalKey, r2ExtractedKey, extractionStatus, idempotencyKey, observationClassification,
+    r2OriginalKey: storedOriginalKey, r2ExtractedKey: storedExtractedKey, extractionStatus, idempotencyKey, observationClassification,
   };
+}
+
+/**
+ * A non-retryable stop for an outcome only an authorised reconciliation can
+ * settle. Nothing is deleted or retried; the identities are carried and logged.
+ */
+function reconciliationRequired(message: string, reconciliation: SourceCaptureReconciliation): SourceCaptureError {
+  const error = new SourceCaptureError(message, "storage_reconciliation_required", 500);
+  error.reconciliation = reconciliation;
+  console.warn(JSON.stringify({ event: "source_capture_reconciliation_required", ...reconciliation }));
+  return error;
+}
+
+function boundedCause(error: unknown): string {
+  return (error instanceof Error ? `${error.name}: ${error.message}` : "unknown_failure").slice(0, 200);
 }
 
 /**

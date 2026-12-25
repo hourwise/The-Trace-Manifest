@@ -9,7 +9,15 @@ import {
   getSupersedingStory,
 } from "../../lib/server/d1";
 import { getPublicRelatedStories, getPublicStoryEvidence } from "../../lib/server/public-evidence";
+import {
+  extractReferences,
+  resolveReferences,
+  renderDossier,
+  type ResolvedReference,
+} from "../../lib/server/dossier-references";
 import { retiredStoryNotice, type ReplacementStory } from "../../lib/public/retired-story";
+import StoryImage from "../../components/StoryImage.astro";
+import StoryTimeline from "../../components/StoryTimeline.astro";
 
 export const prerender = false;
 
@@ -35,6 +43,26 @@ if (story.publicationStatus === "superseded") {
 }
 const notice = retiredStoryNotice(story.publicationStatus, replacement);
 const retired = notice !== null;
+
+let fullAssessmentMd: string | null = null;
+try {
+  const row = await db.prepare("SELECT full_assessment_md FROM story_clusters WHERE id = ?").bind(story.id).first<{ full_assessment_md: string | null }>();
+  fullAssessmentMd = row?.full_assessment_md?.trim() || null;
+} catch { /* pre-0090 fallback */ }
+
+// Dossier references are model output: resolve them against the Engram tables
+// with bounded, parameterised look-ups. If a table is missing or a query
+// fails, every reference simply stays unresolved and the page still renders.
+let dossierRefs: string[] = [];
+let dossierEntries = new Map<string, ResolvedReference>();
+let dossierBlocks: ReturnType<typeof renderDossier> = [];
+if (fullAssessmentMd) {
+  try {
+    dossierRefs = extractReferences(fullAssessmentMd);
+    dossierEntries = await resolveReferences(db, story, dossierRefs);
+    dossierBlocks = renderDossier(fullAssessmentMd, dossierEntries);
+  } catch { /* keep the dossier unrendered rather than failing the page */ }
+}
 
 // Fetch supporting data
 let sources: Awaited<ReturnType<typeof getPublishedSourcesForStory>> = [];
@@ -100,8 +128,15 @@ const hasConflicts = story.evidenceStatus === "disputed";
     <div class="meta" style="margin-top:0.75rem;display:flex;gap:1rem;flex-wrap:wrap;">
       {story.publishedAt && <span>Published: {new Date(story.publishedAt).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" })}</span>}
       {story.lastCheckedAt && <span>Last checked: {new Date(story.lastCheckedAt).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" })}</span>}
-      {story.sourceClass && <span>Source: {story.sourceClass}</span>}
+      {story.sourceClass && <span>Source type: {story.sourceClass.replace(/_/g, " ")}</span>}
     </div>
+
+    <!-- Article preview image, loaded from the publisher and credited to them -->
+    {story.headlineImageUrl && (
+      <div style="margin-top:1.5rem;">
+        <StoryImage src={story.headlineImageUrl} pageUrl={story.canonicalUrl} variant="hero" eager />
+      </div>
+    )}
 
     <!-- Summary -->
     {story.summary && (
@@ -116,7 +151,7 @@ const hasConflicts = story.evidenceStatus === "disputed";
       <div style="margin-top:2rem;">
         <h2>{retired ? "TRACE Analysis (as published)" : "TRACE Analysis"}</h2>
         <div style="padding:1rem;background:color-mix(in oklch, var(--accent) 5%, transparent);border-radius:var(--radius);border-left:4px solid var(--accent);">
-          <p style="margin:0;">{story.editorialAnalysis}</p>
+          <p style="margin:0;white-space:pre-wrap;">{story.editorialAnalysis}</p>
         </div>
       </div>
     )}
@@ -126,18 +161,6 @@ const hasConflicts = story.evidenceStatus === "disputed";
       <div style="margin-top:1.5rem;">
         <h2>Why this matters</h2>
         <p>{story.whyItMatters}</p>
-      </div>
-    )}
-
-    <!-- Headline image -->
-    {story.headlineImageUrl && (
-      <div style="margin-top:1.5rem;">
-        <img
-          src={story.headlineImageUrl}
-          alt={story.headline}
-          style="max-width:100%;border-radius:var(--radius-lg);"
-          loading="lazy"
-        />
       </div>
     )}
 
@@ -164,6 +187,8 @@ const hasConflicts = story.evidenceStatus === "disputed";
         </ul>
       </div>
     )}
+
+    <StoryTimeline storyId={story.id} />
 
     <!-- KC-12B: claim-level evidence is a reviewed projection, not a source-body viewer. -->
     <section style="margin-top:2rem;">
@@ -208,6 +233,54 @@ const hasConflicts = story.evidenceStatus === "disputed";
             ))}
           </div>
         </>
+      )}
+      {fullAssessmentMd && (
+        <details class="card" style="margin-top:1.25rem;padding:1rem 1.15rem;border-left:3px solid var(--accent-cyan, #38bdf8);">
+          <summary style="cursor:pointer;font-weight:600;font-size:0.92rem;">
+            Full 17-Point TRACE Evidence Dossier (Engram &amp; contradiction audit)
+          </summary>
+          <p class="meta" style="margin:0.45rem 0 0.75rem;font-size:0.8rem;">
+            The full AI-assisted assessment behind this story, checked against TRACE's dated model, engine and hardware records. Shown unedited.
+          </p>
+          <div class="dossier-body" style="font-size:0.86rem;line-height:1.6;color:var(--text);opacity:0.92;padding-top:0.5rem;border-top:1px solid var(--border);">
+            {dossierBlocks.length > 0 ? dossierBlocks.map((block) => {
+              const inline = block.segments.map((segment) => {
+                if (segment.kind === "bold") return <strong>{segment.text}</strong>;
+                if (segment.kind === "reference") {
+                  return segment.resolved
+                    ? <sup class="dossier-ref"><a href={`#dossier-ref-${segment.token}`} data-dossier-ref={segment.token}>{segment.token}</a></sup>
+                    : <span data-dossier-ref={segment.token}>{segment.token}</span>;
+                }
+                return segment.text;
+              });
+              return block.kind === "heading"
+                ? <h4 class="dossier-heading" style="margin:1.1rem 0 0.4rem;font-size:0.95rem;">{inline}</h4>
+                : <p class="dossier-paragraph" style="margin:0 0 0.75rem;white-space:pre-wrap;">{inline}</p>;
+            }) : <div style="white-space:pre-wrap;">{fullAssessmentMd}</div>}
+          </div>
+          {dossierRefs.length > 0 && (
+            <section aria-label="Dossier references" style="border-top:1px solid var(--border);margin-top:1rem;padding-top:0.75rem;">
+              <h4 style="margin:0 0 0.4rem;font-size:0.95rem;">References</h4>
+              <p class="meta" style="margin:0 0 0.5rem;font-size:0.78rem;">
+                Look-ups for the bracketed references in the dossier above. Unresolved references stay as plain text in the dossier and are listed as internal research notes.
+              </p>
+              <ol style="padding-left:1.25rem;margin:0;font-size:0.82rem;line-height:1.55;">
+                {dossierRefs.map((token) => {
+                  const entry: ResolvedReference = dossierEntries.get(token) ?? { token, resolved: false, typeLabel: "Internal research note, not publicly available", label: token, url: null, date: null };
+                  const external = entry.url !== null && /^https?:/i.test(entry.url);
+                  return (
+                    <li id={`dossier-ref-${token}`} style="margin-bottom:0.35rem;">
+                      <strong>[{token}]</strong> — {entry.typeLabel}
+                      {entry.resolved && entry.date && <span class="meta"> · record updated {entry.date}</span>}
+                      {entry.resolved && entry.url && <span> · <a href={entry.url} rel={external ? "noopener noreferrer" : undefined}>{entry.label}</a></span>}
+                      {entry.resolved && !entry.url && <span> · {entry.label}</span>}
+                    </li>
+                  );
+                })}
+              </ol>
+            </section>
+          )}
+        </details>
       )}
     </section>
 

@@ -1,4 +1,7 @@
 import type { OperatorIdentity } from "../../security/access-auth";
+import {candidateUrlIdentity,hasCandidateIdentityIndex} from './candidate-identity';
+import { releasedNewsSource } from "./news-import/service";
+import { hasSocialPostIdentity, type SocialCaptureRecord } from "./social-capture";
 import {
   classifySourceRelationship, findFeedItemByUrlHash, loadSourceMemberships, primarySourceKey, type SourceMembership,
 } from "./source-identity";
@@ -66,11 +69,13 @@ export interface CandidateInput {
 export async function recordCandidate(db: D1Database, actor: PageOperator | undefined, input: CandidateInput): Promise<string> {
   const operator = requirePublisher(actor);
   const candidateId = crypto.randomUUID();
+  const indexed = await hasCandidateIdentityIndex(db);
+  const identity = indexed ? await candidateUrlIdentity(input.submittedUrl) : null;
   await db.batch([
     db.prepare(`
-      INSERT INTO editorial_candidates (id, intake_type, submitted_url, lead_text, source_hash, state, section_slug, urgency, source_language, created_by)
-      VALUES (?, ?, ?, ?, ?, 'new', ?, ?, ?, ?)
-    `).bind(candidateId, input.intakeType, input.submittedUrl, input.leadText, input.sourceHash, input.section, input.urgency, input.sourceLanguage, operator.email),
+      INSERT INTO editorial_candidates (id, intake_type, submitted_url, lead_text, source_hash, state, section_slug, urgency, source_language, created_by${indexed?',source_url_hash,source_url_identity_issue':''})
+      VALUES (?, ?, ?, ?, ?, 'new', ?, ?, ?, ?${indexed?',?,?':''})
+    `).bind(candidateId, input.intakeType, input.submittedUrl, input.leadText, input.sourceHash, input.section, input.urgency, input.sourceLanguage, operator.email,...(identity?[identity.hash,identity.issue]:[])),
     auditStatement(db, operator, { action: "submit_candidate", targetType: "candidate", targetId: candidateId, detailCode: `intake:${input.intakeType}` }),
   ]);
   return candidateId;
@@ -81,6 +86,7 @@ export async function transitionCandidate(
   db: D1Database, actor: PageOperator | undefined, candidateId: string, fromState: string, toState: string,
 ): Promise<boolean> {
   const operator = requirePublisher(actor);
+  const importGuard = await pendingImportGuard(db, candidateId, true);
   const [update] = await db.batch([
     db.prepare("UPDATE editorial_candidates SET state=?, updated_at=datetime('now') WHERE id=? AND state=?")
       .bind(toState, candidateId, fromState),
@@ -88,8 +94,22 @@ export async function transitionCandidate(
       action: "transition_candidate", targetType: "candidate", targetId: candidateId,
       detailCode: `${fromState}->${toState}`, onlyIfChanged: true,
     }),
+    ...importGuard,
   ]);
   return Number(update?.meta?.changes ?? 0) > 0;
+}
+
+/** Run inside the SAME atomic batch as the write and its audit. Protects reused
+ * UUID candidates too; neither a feature flag nor an ID prefix is authority.
+ * Pre-0080 installations retain the existing Desk contract. */
+async function pendingImportGuard(db: D1Database, candidateId: string, allOwned=false): Promise<D1PreparedStatement[]> {
+  const installed = await db.prepare("SELECT 1 AS installed FROM sqlite_master WHERE type='table' AND name='news_import_proposals'").first();
+  if (!installed) return [];
+  if(allOwned&&await db.prepare("SELECT 1 FROM news_import_versions WHERE candidate_id=? LIMIT 1").bind(candidateId).first())throw new AdminPageWriteError("Use the imported-source review controls with a reason and current revision. Reopening rejected imports is not authorised.");
+  return [db.prepare(`SELECT json(CASE WHEN NOT EXISTS (
+    SELECT 1 FROM news_import_versions v JOIN news_import_proposals p ON p.version_id=v.version_id
+    WHERE v.candidate_id=? AND ${allOwned?"1=1":"p.review_state<>'needs_review'"}
+  ) THEN '{}' ELSE 'use_governed_news_resolution' END)`).bind(candidateId)];
 }
 
 export interface PromotionInput {
@@ -147,6 +167,7 @@ async function promotionFailure(db: D1Database, candidateId: string): Promise<Pr
 }
 
 async function reuseSourceCluster(db: D1Database, operator: PageOperator, candidateId: string, cluster: SourceMembership): Promise<PromotionOutcome> {
+  const importGuard = await pendingImportGuard(db, candidateId);
   const [update] = await db.batch([
     // Guarded on the membership still being current, so a cluster withdrawn
     // since the check is never adopted.
@@ -162,12 +183,21 @@ async function reuseSourceCluster(db: D1Database, operator: PageOperator, candid
       action: "promote_candidate_to_cluster", targetType: "candidate", targetId: candidateId,
       detailCode: `${REUSED_CLUSTER_PREFIX}${cluster.clusterId}`, onlyIfChanged: true,
     }),
+    ...importGuard,
   ]);
   if (Number(update?.meta?.changes ?? 0) === 0) return promotionFailure(db, candidateId);
   return { kind: "reused", clusterId: cluster.clusterId, title: cluster.title, publicationStatus: cluster.publicationStatus };
 }
 
 async function createPromotedCluster(db: D1Database, operator: PageOperator, input: PromotionInput, urlHash: string | null): Promise<PromotionOutcome> {
+  // P4's reviewed feed source must survive the normal Desk promotion path.
+  // Ordinary manual intake retains its existing source policy.
+  const imported = input.candidateId.startsWith("local-news-p4:") ? await releasedNewsSource(db,input.candidateId) : null;
+  const sourceId = imported?.sourceId ?? 1;
+  // An imported story is titled from the reviewed article title, with its
+  // excerpt as the summary, rather than from the combined Desk lead.
+  const headline = imported?.title ?? input.headline;
+  const summary = imported?.excerpt || input.summary;
   const requestId = crypto.randomUUID();
   const statements: D1PreparedStatement[] = [
     // When the candidate has a source, the state change is also guarded on no
@@ -184,7 +214,7 @@ async function createPromotedCluster(db: D1Database, operator: PageOperator, inp
       INSERT INTO story_clusters (title, canonical_url, topic, evidence_status, publication_status, needs_human_review, summary, why_it_matters, primary_source_key, created_at, updated_at)
       SELECT ?, ?, ?, ?, 'review', 1, ?, ?, ?, datetime('now'), datetime('now')
       WHERE changes() = 1
-    `).bind(input.headline, input.submittedUrl, input.topic, input.evidenceStatus, input.summary, input.summary.slice(0, 300), urlHash ? primarySourceKey(urlHash) : null),
+    `).bind(headline, input.submittedUrl, input.topic, input.evidenceStatus, summary, summary.slice(0, 300), urlHash ? primarySourceKey(urlHash) : null),
     // Records the new cluster id, and anchors the source-link statements below.
     auditStatement(db, operator, {
       action: "promote_candidate_to_cluster", targetType: "candidate", targetId: input.candidateId,
@@ -196,9 +226,9 @@ async function createPromotedCluster(db: D1Database, operator: PageOperator, inp
     statements.push(
       db.prepare(`
         INSERT OR IGNORE INTO feed_items (url, url_hash, title, summary, content_excerpt, source_id, ingestion_status, fetched_at, published_at)
-        SELECT ?, ?, ?, ?, ?, ?, 'raw', datetime('now'), datetime('now')
+        SELECT ?, ?, ?, ?, ?, ?, 'raw', ${imported ? "?, ?" : "datetime('now'), datetime('now')"}
         WHERE ${promoted}
-      `).bind(input.submittedUrl, urlHash, input.headline, input.summary, input.summary.slice(0, 1000), 1, auditEventId(requestId)),
+      `).bind(input.submittedUrl, urlHash, imported?.title ?? input.headline, imported?.excerpt ?? input.summary, imported?.excerpt ?? input.summary.slice(0, 1000), sourceId, ...(imported ? [imported.retrievedAt,imported.publishedAt] : []), auditEventId(requestId)),
       // The feed item is found by hash, so an already-ingested URL links too.
       db.prepare(`
         INSERT OR IGNORE INTO story_cluster_members (cluster_id, feed_item_id, is_primary)
@@ -208,6 +238,7 @@ async function createPromotedCluster(db: D1Database, operator: PageOperator, inp
       `).bind(PROMOTED_CLUSTER_PREFIX.length + 1, urlHash, auditEventId(requestId)),
     );
   }
+  statements.push(...await pendingImportGuard(db, input.candidateId));
   let results: D1Result[];
   try {
     results = await db.batch(statements);
@@ -265,6 +296,93 @@ export async function reviewSocialSignal(
     `).bind(reviewStatus, operator.email, traceSummary, signalId),
     auditStatement(db, operator, {
       action: `${decision}_social_signal`, targetType: "social_signal", targetId: String(signalId), onlyIfChanged: true,
+    }),
+  ]);
+  return Number(update?.meta?.changes ?? 0) > 0;
+}
+
+export interface SocialCaptureOutcome {
+  id: number;
+  /** True when the post was already captured; nothing was written. */
+  duplicate: boolean;
+}
+
+/**
+ * Stores one manual capture. The post always arrives pending review: nothing
+ * here approves an assertion, promotes a claim or publishes a story.
+ *
+ * De-duplication is by platform/post identity plus the exact URL, so a second
+ * capture that only differs by tracking parameters returns the first record
+ * instead of writing a second one.
+ */
+export async function captureSocialPost(
+  db: D1Database, actor: PageOperator | undefined, record: SocialCaptureRecord,
+): Promise<SocialCaptureOutcome> {
+  const operator = requirePublisher(actor);
+  const indexed = await hasSocialPostIdentity(db);
+  if (!indexed && (record.postText !== null || record.originalPublishedAt !== null)) {
+    throw new AdminPageWriteError(
+      "Post text and publication time need the social-capture migration (0081). Apply it, or capture the URL without them.",
+    );
+  }
+  const [insert] = await db.batch([
+    indexed
+      ? db.prepare(`
+          INSERT INTO social_signals
+            (platform, canonical_url, canonical_url_hash, submitted_by, submission_reason, author_display_name,
+             author_handle, reviewer_notes, post_text, original_published_at, platform_post_id, post_identity_key)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          ON CONFLICT DO NOTHING
+        `).bind(record.platform, record.canonicalUrl, record.canonicalUrlHash, operator.email, record.reason,
+          record.authorDisplayName, record.authorHandle, record.notes, record.postText, record.originalPublishedAt,
+          record.platformPostId, record.postIdentityKey)
+      : db.prepare(`
+          INSERT INTO social_signals
+            (platform, canonical_url, canonical_url_hash, submitted_by, submission_reason, author_display_name,
+             author_handle, reviewer_notes)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+          ON CONFLICT DO NOTHING
+        `).bind(record.platform, record.canonicalUrl, record.canonicalUrlHash, operator.email, record.reason,
+          record.authorDisplayName, record.authorHandle, record.notes),
+    auditStatement(db, operator, {
+      action: "capture_social_post", targetType: "social_signal", targetIsLastInsert: true,
+      detailCode: `platform:${record.platform}`, onlyIfChanged: true,
+    }),
+  ]);
+  if (Number(insert?.meta?.changes ?? 0) > 0) return { id: Number(insert.meta.last_row_id), duplicate: false };
+
+  const existing = indexed
+    ? await db.prepare("SELECT id FROM social_signals WHERE post_identity_key = ? OR canonical_url_hash = ? ORDER BY id LIMIT 1")
+      .bind(record.postIdentityKey, record.canonicalUrlHash).first<{ id: number }>()
+    : await db.prepare("SELECT id FROM social_signals WHERE canonical_url_hash = ? ORDER BY id LIMIT 1")
+      .bind(record.canonicalUrlHash).first<{ id: number }>();
+  if (!existing) throw new AdminPageWriteError("The capture could not be stored.");
+  return { id: existing.id, duplicate: true };
+}
+
+/**
+ * Associates a reviewed social reference with an existing story. The signal
+ * must already be approved by a publisher. Linking records provenance only: it
+ * writes no claim, assertion, feed item, evidence status or publication state.
+ * Returns false when the signal is not approved or no longer exists.
+ */
+export async function linkSocialSignalToStory(
+  db: D1Database, actor: PageOperator | undefined, signalId: number, clusterId: number,
+): Promise<boolean> {
+  const operator = requirePublisher(actor);
+  if (!Number.isInteger(clusterId) || clusterId < 1) throw new AdminPageWriteError("Choose a story to link.");
+  if (!Number.isInteger(signalId) || signalId < 1) throw new AdminPageWriteError("Invalid signal ID.");
+  const story = await db.prepare("SELECT id FROM story_clusters WHERE id = ?").bind(clusterId).first<{ id: number }>();
+  if (!story) throw new AdminPageWriteError("That story no longer exists.");
+  const [update] = await db.batch([
+    db.prepare(`
+      UPDATE social_signals SET related_story_cluster_id = ?, story_linked_by = ?, story_linked_at = datetime('now'),
+      updated_at = datetime('now')
+      WHERE id = ? AND review_status = 'approved'
+    `).bind(clusterId, operator.email, signalId),
+    auditStatement(db, operator, {
+      action: "link_social_signal_story", targetType: "social_signal", targetId: String(signalId),
+      detailCode: `story:${clusterId}`, onlyIfChanged: true,
     }),
   ]);
   return Number(update?.meta?.changes ?? 0) > 0;

@@ -118,6 +118,12 @@ function typeLabel(t: string): string {
       </a>
     </nav>
 
+    <!-- ── Form editor (CONTENT-READY-02) ─────────────────── -->
+    <div class="card" style="margin-bottom:1.5rem;display:flex;justify-content:space-between;align-items:center;gap:1rem;flex-wrap:wrap;">
+      <p style="margin:0;">Write a document directly in the form editor, or use the Markdown template below.</p>
+      <a href="/admin/knowledge/editor" class="btn" data-new-document style="padding:0.5rem 1.25rem;background:var(--color-accent);color:#fff;border-radius:4px;text-decoration:none;font-weight:600;">+ New document</a>
+    </div>
+
     <!-- ── Template + drop zone ─────────────────────────── -->
     <div class="grid-2" style="gap:1.5rem;margin-bottom:2rem;">
       <!-- Left: Download template -->
@@ -178,9 +184,11 @@ function typeLabel(t: string): string {
                 {docList.map((doc) => (
                   <tr style="border-bottom:1px solid var(--color-border-light);">
                     <td style="padding:0.5rem;max-width:280px;" title={doc.canonical_question}>
-                      {doc.canonical_question.length > 80
-                        ? doc.canonical_question.slice(0, 80) + "…"
-                        : doc.canonical_question}
+                      <a href={`/admin/knowledge/editor?id=${encodeURIComponent(doc.id)}`}>
+                        {doc.canonical_question.length > 80
+                          ? doc.canonical_question.slice(0, 80) + "…"
+                          : doc.canonical_question}
+                      </a>
                     </td>
                     <td style="padding:0.5rem;white-space:nowrap;font-size:0.8rem;">
                       <span class="badge">{typeLabel(doc.knowledge_type)}</span>

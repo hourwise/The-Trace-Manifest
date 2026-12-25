@@ -1461,7 +1461,7 @@ async function sourceVersionHashSemanticsTests(): Promise<void> {
   assert.equal(stableIdentity.diagnostics.normalizedLinksHash, changedIdentity.diagnostics.normalizedLinksHash);
   assert.equal(stableIdentity.diagnostics.normalizedStructureHash, changedIdentity.diagnostics.normalizedStructureHash);
   assert.match(stableIdentity.diagnostics.normalizedMetadataHash, /^[0-9a-f]{64}$/);
-  assert.equal(stableIdentity.diagnostics.normalizationPolicyVersion, "source-normalized-html-v3");
+  assert.equal(stableIdentity.diagnostics.normalizationPolicyVersion, "source-normalized-html-v4");
   assert.deepEqual(
     { blocks: stableIdentity.diagnostics.blockCount, links: stableIdentity.diagnostics.linkCount, headings: stableIdentity.diagnostics.headingCount },
     { blocks: 5, links: 1, headings: 1 },
@@ -1577,7 +1577,7 @@ async function sourceVersionHashSemanticsTests(): Promise<void> {
       assert.equal(observation.heading_count, 1);
       assert.equal(observation.extraction_container, "main");
       assert.equal(observation.extraction_truncated, 0);
-      assert.equal(observation.normalization_policy_version, "source-normalized-html-v3");
+      assert.equal(observation.normalization_policy_version, "source-normalized-html-v4");
     }
     const changed = await capture(changedBody, extractHtmlDocument(changedBody));
     assert.notEqual(changed.sourceDocumentVersionId, first.sourceDocumentVersionId, "substantive content creates one new source version");
@@ -2736,10 +2736,21 @@ async function kc10dKnowledgeRevisionTests(): Promise<void> {
     INSERT INTO knowledge_documents (id, canonical_question, canonical_hash, section_slug, knowledge_type, status, visibility, evidence_status, direct_answer, detailed_explanation, document_json, source_set_hash, policy_version, approved_by, approved_at, created_by)
       VALUES ('kc10d-doc', 'Nova revision policy', 'kc10d-hash', 'ai-agents', 'explainer', 'approved', 'public_knowledge', 'confirmed', 'The original answer.', 'Original explanation.', '{"version":1}', 'sources-v1', 'test', 'publisher', '2026-07-26T00:00:00Z', 'tester');
     INSERT INTO knowledge_document_claims (knowledge_document_id, canonical_claim_id, section_key, relationship) VALUES ('kc10d-doc', 'kc10d-claim', 'answer', 'supports');
+    -- CONTENT-READY-02A: revision approval re-runs the evidence gate on the
+    -- proposed content; its 'direct_answer' section maps to accepted, current evidence.
+    INSERT INTO source_documents (id, canonical_url, canonical_url_hash, media_kind, admission_state, copyright_storage_mode)
+      VALUES ('kc10d-source', 'https://example.com/kc10d', 'kc10d-source-hash', 'html', 'admitted', 'metadata_only');
+    INSERT INTO source_document_versions (id, source_document_id, content_hash, retrieved_url, retrieved_at, extraction_status)
+      VALUES ('kc10d-version', 'kc10d-source', 'kc10d-content', 'https://example.com/kc10d', '2026-07-26T00:00:00Z', 'captured');
+    INSERT INTO claim_assertions (id, canonical_claim_id, source_document_version_id, assertion_text, relationship, source_role, directness, evidence_treatment, admission_state, freshness_state, extraction_method, reviewer_state, reviewed_by, reviewed_at)
+      VALUES ('kc10d-assertion', 'kc10d-claim', 'kc10d-version', 'Nova claim.', 'supports', 'evidence', 'direct', 'factual_support', 'admitted', 'current', 'test', 'accepted', 'tester', '2026-07-26T00:00:00Z');
+    INSERT INTO knowledge_document_claims (knowledge_document_id, canonical_claim_id, section_key, relationship, reviewed_by, reviewed_at) VALUES ('kc10d-doc', 'kc10d-claim', 'direct_answer', 'answers', 'tester', '2026-07-26T00:00:00Z');
+    INSERT INTO knowledge_document_claim_assertions (knowledge_document_id, section_key, canonical_claim_id, claim_assertion_id, relationship, reviewed_by, reviewed_at)
+      VALUES ('kc10d-doc', 'direct_answer', 'kc10d-claim', 'kc10d-assertion', 'supports', 'tester', '2026-07-26T00:00:00Z');
   `);
   const draft = await proposeKnowledgeRevision(database as unknown as D1Database, {
     knowledgeDocumentId: "kc10d-doc",
-    payload: { canonicalQuestion: "Nova revision policy", directAnswer: "The reviewed answer.", detailedExplanation: "Reviewed explanation.", documentJson: '{"version":2}', sourceSetHash: "sources-v2" },
+    payload: { canonicalQuestion: "Nova revision policy", directAnswer: "The reviewed answer.", detailedExplanation: "Reviewed explanation.", documentJson: '{"version":2,"materialClaims":[{"text":"The reviewed answer about Nova.","sectionKey":"direct_answer","relationship":"answers"}]}', sourceSetHash: "sources-v2" },
     rationale: "A newly accepted claim changes the answer.", changeSummary: "Update Nova revision policy", createdBy: "publisher@example.com", proposalId: "impact-proposal-kc10d",
   });
   assert.equal(draft.status, "draft");
@@ -2765,6 +2776,16 @@ async function kc10dKnowledgeRevisionTests(): Promise<void> {
   });
   await reviewKnowledgeRevision(database as unknown as D1Database, { revisionId: rejected.revisionId, decision: "reject", reviewer: "reviewer@example.com" });
   assert.equal((await database.prepare("SELECT direct_answer FROM knowledge_documents WHERE id = 'kc10d-doc'").first<{ direct_answer: string }>())?.direct_answer, "The reviewed answer.", "rejected revision leaves public text unchanged");
+
+  // CONTENT-READY-02A: a revision whose content has no reviewed evidence cannot be approved.
+  const unmapped = await proposeKnowledgeRevision(database as unknown as D1Database, {
+    knowledgeDocumentId: "kc10d-doc", payload: { documentJson: '{"version":4,"materialClaims":[{"text":"An unmapped new claim.","sectionKey":"detailed_explanation","relationship":"supports"}]}', directAnswer: "Unmapped answer." },
+    rationale: "No reviewed evidence for the new section.", changeSummary: "Unmapped revision", createdBy: "publisher@example.com",
+  });
+  await assert.rejects(reviewKnowledgeRevision(database as unknown as D1Database, { revisionId: unmapped.revisionId, decision: "approve", reviewer: "reviewer@example.com" }),
+    (error: unknown) => (error as { code?: string }).code === "knowledge_evidence_required", "an unmapped revision is refused");
+  assert.equal((await database.prepare("SELECT direct_answer FROM knowledge_documents WHERE id = 'kc10d-doc'").first<{ direct_answer: string }>())?.direct_answer, "The reviewed answer.", "a refused revision leaves public text unchanged");
+  assert.equal((await database.prepare("SELECT status FROM knowledge_document_revisions WHERE id = ?").bind(unmapped.revisionId).first<{ status: string }>())?.status, "draft", "a refused revision stays pending");
 }
 
 function kc09EmbeddingPolicyTests(): void {

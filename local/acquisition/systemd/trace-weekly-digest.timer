@@ -1,0 +1,10 @@
+[Unit]
+Description=Send TRACE Weekly Digest every Sunday at 08:30 local time
+
+[Timer]
+OnCalendar=Sun *-*-* 08:30:00
+Persistent=true
+Unit=trace-weekly-digest.service
+
+[Install]
+WantedBy=timers.target

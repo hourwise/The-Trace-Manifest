@@ -1,0 +1,35 @@
+{
+  "schema": "trace-content-ready-n4-delta.1",
+  "baseline": "26dbc63788f1b345fc9387022f316c75a44f2617",
+  "remote_operations_authorised": false,
+  "old_approvals_reused": false,
+  "package_json_preserved": true,
+  "bound_path_deltas": [
+    {
+      "path": "workers/ingestion/index.ts",
+      "baseline_sha256": "b939297920bd755b2e1ea7b5201de8d2ac8e8b1faaddfb4ed3af1665a85cb16c",
+      "candidate_sha256": "a344d100f319404bfaefb96c14bffc35827c2237be7a0a6050167fe6170d615c",
+      "reason": "Required manual editorial/Social feature integration; old N4 approvals and implementation hashes are not valid for this candidate."
+    },
+    {
+      "path": "src/lib/server/admin-page-writes.ts",
+      "baseline_sha256": "654b59e15648c4290b1cab22286ae386f0d24d52041aa89d8a10ccc7027c4526",
+      "candidate_sha256": "f6e3f2cfb7840bd459c69ce510e1148c161e07fe296c48199e48502277d7d8fc",
+      "reason": "Required manual editorial/Social feature integration; old N4 approvals and implementation hashes are not valid for this candidate."
+    },
+    {
+      "path": "src/pages/admin/desk.astro",
+      "baseline_sha256": "d969a39e68a03807fa9660251d126bf9671097414926849e79acc3ff69902f90",
+      "candidate_sha256": "6495a1b53e56ca7ffa34f194f4715d1bdf75078a3ee6195e47c270c537e3dac0",
+      "reason": "Required manual editorial/Social feature integration; old N4 approvals and implementation hashes are not valid for this candidate."
+    },
+    {
+      "path": "src/pages/admin/review.astro",
+      "baseline_sha256": "2abc3360d1d8566dd6c46e021f6ccaeb71aa934d9c0a258f5a7b57f87a110984",
+      "candidate_sha256": "61eb9a74c1f8ef5397490cac2dab62676248d3b4d89494f982a8c0b7a1242faf",
+      "reason": "Required manual editorial/Social feature integration; old N4 approvals and implementation hashes are not valid for this candidate."
+    }
+  ],
+  "required_before_activation": "Generate a new complete implementation plan for the final candidate and obtain separate N4/configuration authority; do not activate inspection or maintenance in this task.",
+  "hash_semantics": "SHA-256 of exact Git blobs; checkout CRLF normalization is excluded"
+}

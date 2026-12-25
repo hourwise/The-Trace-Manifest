@@ -14,6 +14,8 @@ Store `DEEPSEEK_API_KEY`, optional Worker `GITHUB_TOKEN`, `TRACE_VISITOR_HASH_SE
 
 Use separate development and production values. Rotate a secret immediately after suspected disclosure, unexplained usage, accidental logging, or a personnel/access change. The Pages and ingestion Worker copies of `TRACE_INTERNAL_SERVICE_SECRET` must be rotated together.
 
+`npm run test:security` checks the working tree and the text patch output and metadata of the local path-selected Git history. It fails on findings or an incomplete scan. See [Git history scan coverage](docs/security/git-history-scan.md) for the scope and verification commands.
+
 ## Administrative access
 
 Cloudflare Access is the identity boundary. `TRACE_ADMIN_READERS` may use read routes. Only `TRACE_ADMIN_PUBLISHERS` may invoke mutations. A browser-supplied bearer/master token and a self-declared reviewer identity are not accepted.

@@ -242,6 +242,47 @@ async function genuineFailureBudgetTests(): Promise<void> {
   }
 }
 
+async function ambiguousCaptureHoldTests(): Promise<void> {
+  const database = new SQLiteD1();
+  const env = previewEnv(database);
+  const inventory = {
+    schemaVersion: "kc-11a-v1",
+    generatedAt: "2026-08-25T00:00:00Z",
+    categories: {
+      source_url: [{ id: "historical-ambiguous-commit", label: "Historical ambiguous commit", url: "https://history.example/ambiguous-commit" }],
+    },
+  };
+  const originalFetch = globalThis.fetch;
+  const body = `<!doctype html><html><head><title>Historical ambiguous commit</title></head><body><main>
+    <p>The Orion model was released in 2024 and achieved 91% accuracy on the benchmark.</p>
+  </main></body></html>`;
+  try {
+    const authority = await establishAuthoritativeInventory(env, inventory, "kc-11c-v3", "reviewer@example.com", "kc11d-authority-ambiguous");
+    const plan = await buildBackfillPlan(inventory, { category: "source_url", limit: 1, storageMode: "private_full_text" }, authority.snapshotId);
+    const approval = await approveBackfillPlan(env, plan, plan.planHash, "publisher@example.com", "kc11d-approval-ambiguous");
+    // The capture's metadata batch is dispatched and reports failure; its outcome is unknown.
+    const batch = database.batch.bind(database);
+    database.batch = (async (statements: never[]) => {
+      if (statements.some((statement: any) => String(statement.statement?.sourceSQL).includes("INSERT OR IGNORE INTO source_document_versions"))) {
+        throw new Error("injected ambiguous D1 failure");
+      }
+      return batch(statements);
+    }) as typeof database.batch;
+    globalThis.fetch = (async () => new Response(body, { status: 200, headers: { "Content-Type": "text/html" } })) as typeof fetch;
+    const result = await executeBackfill(env, approval.batchId, plan.planHash, "publisher@example.com", "kc11d-execute-ambiguous");
+    assert.equal(result.retries, 0, "an uncertain metadata commit is not a retry");
+    const item = await database.prepare("SELECT outcome, reason_code, retry_count, source_document_version_id FROM knowledge_source_backfill_items WHERE batch_id = ?").bind(approval.batchId).first<{ outcome: string; reason_code: string; retry_count: number; source_document_version_id: string | null }>();
+    assert.equal(item?.outcome, "held_for_review", "a reconciliation stop is held, never left selectable for retry");
+    assert.equal(item?.reason_code, "storage_reconciliation_required");
+    assert.equal(item?.retry_count, 0);
+    assert.equal(item?.source_document_version_id, null, "no unconfirmed version is referenced");
+    assert.equal(env.stored.size, 2, "the attempt's objects are preserved");
+  } finally {
+    globalThis.fetch = originalFetch;
+    database.close();
+  }
+}
+
 async function boundedHistoricalReplayTests(): Promise<void> {
   const database = new SQLiteD1();
   const env = previewEnv(database);
@@ -386,6 +427,7 @@ async function boundedOperationalBatchTests(): Promise<void> {
 await boundedHistoricalReplayTests();
 await staleExtractionRunRecoveryTests();
 await genuineFailureBudgetTests();
+await ambiguousCaptureHoldTests();
 await pdfContainmentTests();
 await boundedOperationalBatchTests();
 console.log("KC-11D historical continuity tests passed");

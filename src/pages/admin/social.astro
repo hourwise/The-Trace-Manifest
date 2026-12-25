@@ -1,12 +1,14 @@
 ---
 import AdminLayout from "../../layouts/AdminLayout.astro";
-import { recordSocialSignal, reviewSocialSignal } from "../../lib/server/admin-page-writes";
+import { captureSocialPost, linkSocialSignalToStory, reviewSocialSignal } from "../../lib/server/admin-page-writes";
+import { validateSocialCapture, hasSocialPostIdentity } from "../../lib/server/social-capture";
 
 export const prerender = false;
 const editorialAIEnabled = Astro.locals.runtime.env.TRACE_AI_EDITORIAL_ENABLED === "true";
-// Readers may list signals (the proxy allows GET), but submitting, approving
-// and rejecting are publisher writes. This page writes D1 directly, so it
-// refuses non-publisher POSTs before any write and renders no write controls.
+// Readers may list signals (the proxy allows GET), but capturing, reviewing,
+// rejecting and story-linking are publisher writes. This page writes D1
+// directly, so it refuses non-publisher POSTs before any write and renders no
+// write controls.
 const isPublisher = Astro.locals.operator?.role === "publisher";
 if (Astro.request.method === "POST" && !isPublisher) {
   return new Response("Forbidden", { status: 403, headers: { "Cache-Control": "no-store" } });
@@ -19,20 +21,40 @@ interface SignalRow {
   reviewer_notes: string; trace_summary: string | null;
   evidence_status: string; corroboration_status: string; review_status: string;
   reviewed_by: string | null; reviewed_at: string | null;
+  post_text: string | null; original_published_at: string | null;
+  platform_post_id: string | null; post_identity_key: string | null;
+  related_story_cluster_id: number | null; story_linked_by: string | null; story_linked_at: string | null;
 }
 
+interface StoryOption { id: number; title: string }
+
 let signals: SignalRow[] = [];
+let stories: StoryOption[] = [];
 let loadError: string | null = null;
 let actionMessage: string | null = null;
 let actionError: string | null = null;
 
-// Handle POST: submit new signal, or approve/reject existing
+// Handle POST: capture a new post, review an existing one, or link a reviewed
+// reference to a story.
 if (Astro.request.method === "POST") {
   const formData = await Astro.request.formData();
   const action = (formData.get("_action") as string) ?? "submit";
   const db = Astro.locals.runtime.env.DB;
 
-  if (action === "approve" || action === "reject") {
+  if (action === "link") {
+    const id = parseInt((formData.get("id") as string) ?? "0");
+    const storyId = parseInt((formData.get("storyId") as string) ?? "0");
+    try {
+      // ADR 0009: linking records provenance only. It never turns the post into
+      // evidence, a claim or a published story.
+      if (!await linkSocialSignalToStory(db, Astro.locals.operator, id, storyId)) {
+        throw new Error("Only an approved social reference can be linked to a story.");
+      }
+      actionMessage = "Social reference linked to the story. The story's own evidence is unchanged.";
+    } catch (e: any) {
+      actionError = e.message || "Action failed.";
+    }
+  } else if (action === "approve" || action === "reject") {
     // Approve or reject an existing signal
     const id = parseInt((formData.get("id") as string) ?? "0");
     const summary = (formData.get("trace_summary") as string)?.trim() || null;
@@ -50,34 +72,26 @@ if (Astro.request.method === "POST") {
       actionError = e.message || "Action failed.";
     }
   } else {
-    // Submit new signal
+    // Capture a new post
     try {
-      const platform = (formData.get("platform") as string)?.trim().toLowerCase() ?? "";
-      const url = (formData.get("url") as string)?.trim() ?? "";
-      const reason = (formData.get("reason") as string)?.trim() ?? "";
-      const authorDisplayName = (formData.get("authorDisplayName") as string)?.trim() || null;
-      const authorHandle = (formData.get("authorHandle") as string)?.trim() || null;
-      const notes = (formData.get("notes") as string)?.trim() || "";
-
-      const VALID_PLATFORMS = ["reddit","x","bluesky","mastodon","linkedin","youtube","github-discussion","forum","other-approved"];
-      if (!VALID_PLATFORMS.includes(platform)) throw new Error("Invalid platform.");
-      if (!url || url.length > 2048) throw new Error("A valid URL is required.");
-      try { const p = new URL(url); if (!["https:","http:"].includes(p.protocol) || p.username || p.password) throw new Error(""); } catch { throw new Error("URL is not valid."); }
-      if (!reason || reason.length < 10 || reason.length > 1000) throw new Error("Reason must be 10–1000 characters.");
-
-      const canonical = url;
-      const hashBuffer = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(canonical));
-      const canonicalUrlHash = Array.from(new Uint8Array(hashBuffer), (b) => b.toString(16).padStart(2, "0")).join("");
-
-      await recordSocialSignal(db, Astro.locals.operator, {
-        platform, canonicalUrl: canonical, canonicalUrlHash, reason, authorDisplayName, authorHandle, notes,
+      const validation = await validateSocialCapture({
+        platform: (formData.get("platform") as string) ?? "",
+        url: (formData.get("url") as string) ?? "",
+        authorDisplayName: (formData.get("authorDisplayName") as string) ?? "",
+        authorHandle: (formData.get("authorHandle") as string) ?? "",
+        postText: (formData.get("postText") as string) ?? "",
+        originalPublishedAt: (formData.get("originalPublishedAt") as string) ?? "",
+        notes: (formData.get("notes") as string) ?? "",
+        reason: (formData.get("reason") as string) ?? "",
       });
+      if (!validation.ok) throw new Error(validation.error);
 
-      actionMessage = "Signal recorded.";
+      const outcome = await captureSocialPost(db, Astro.locals.operator, validation.record);
+      actionMessage = outcome.duplicate
+        ? `That post is already captured as signal #${outcome.id}. Nothing was written. Open that record to review it.`
+        : `Post captured as signal #${outcome.id}. It is unreviewed and unverified until a reviewer assesses the original.`;
     } catch (e: any) {
-      actionError = e?.message?.includes?.("UNIQUE constraint")
-        ? "This URL has already been submitted as a social signal."
-        : e.message || "Submission failed.";
+      actionError = e.message || "Submission failed.";
     }
   }
 }
@@ -85,16 +99,26 @@ if (Astro.request.method === "POST") {
 // Load signals for display
 try {
   const db = Astro.locals.runtime.env.DB;
+  const capture = await hasSocialPostIdentity(db);
   const result = await db.prepare(`
     SELECT id, platform, canonical_url, submitted_by, submitted_at, submission_reason,
            author_display_name, author_handle, reviewer_notes, trace_summary, evidence_status,
-           corroboration_status, review_status, reviewed_by, reviewed_at
+           corroboration_status, review_status, reviewed_by, reviewed_at${capture ? `,
+           post_text, original_published_at, platform_post_id, post_identity_key,
+           related_story_cluster_id, story_linked_by, story_linked_at` : ""}
     FROM social_signals ORDER BY created_at DESC LIMIT 50
   `).all<SignalRow>();
   signals = result.results ?? [];
 } catch {
   loadError = "Social signals are unavailable. Verify the D1 binding and migration.";
 }
+
+// Bounded story picker for linking reviewed references.
+try {
+  const db = Astro.locals.runtime.env.DB;
+  const result = await db.prepare("SELECT id, title FROM story_clusters ORDER BY id DESC LIMIT 100").all<StoryOption>();
+  stories = result.results ?? [];
+} catch { /* linking is optional; the rest of the page still works */ }
 ---
 
 <AdminLayout
@@ -109,19 +133,20 @@ try {
 
     <p style="padding:0.75rem;background:var(--surface-2);border-radius:var(--radius);font-size:0.9rem;margin-bottom:2rem;">
       Governed social-media signal intake per <a href="/docs/adr/0009-governed-social-media-signal-intake-linked-source-discovery-and-outbound-linking.md">ADR 0009</a>.
-      Social posts are discovery signals, not proof. Each linked article, paper, or repository must be assessed independently.
+      Social posts are discovery signals, not proof. Post text is stored exactly as the editor supplied it and is never verified by TRACE.
+      Each linked article, paper, or repository must be assessed independently.
     </p>
 
-    <!-- Submit -->
+    <!-- Capture -->
     <section style="margin-bottom:2.5rem;">
-      <h2>Submit a Social Signal</h2>
+      <h2>Capture a Social Post</h2>
       {actionMessage && <div class="card" style="margin-bottom:1rem;background:color-mix(in oklch, var(--ev-confirmed) 10%, transparent);border-left:3px solid var(--ev-confirmed);"><p style="margin:0;">{actionMessage}</p></div>}
       {actionError && <div class="card" style="margin-bottom:1rem;background:color-mix(in oklch, var(--ev-disputed) 10%, transparent);border-left:3px solid var(--ev-disputed);"><p style="margin:0;color:var(--ev-disputed);">{actionError}</p></div>}
-      {!isPublisher && <p class="card meta" role="note" data-social-read-only>You have read-only access. Submitting, approving and rejecting signals are done by publishers.</p>}
+      {!isPublisher && <p class="card meta" role="note" data-social-read-only>You have read-only access. Capturing, approving, rejecting and linking are done by publishers.</p>}
       {isPublisher && <form method="POST" class="card" style="background:var(--surface-2);">
         <div style="display:flex;flex-direction:column;gap:1rem;">
           <div>
-            <label for="sig-platform" style="font-size:0.85rem;font-weight:600;display:block;margin-bottom:0.25rem;">Platform</label>
+            <label for="sig-platform" style="font-size:0.85rem;font-weight:600;display:block;margin-bottom:0.25rem;">Platform <span style="color:var(--ev-disputed);">*required</span></label>
             <select name="platform" id="sig-platform" style="width:100%;">
               <option value="">— Select —</option>
               <option value="reddit">Reddit</option>
@@ -136,43 +161,60 @@ try {
             </select>
           </div>
           <div>
-            <label for="sig-url" style="font-size:0.85rem;font-weight:600;display:block;margin-bottom:0.25rem;">Public URL <span style="color:var(--ev-disputed);">*required</span></label>
+            <label for="sig-url" style="font-size:0.85rem;font-weight:600;display:block;margin-bottom:0.25rem;">Original post URL <span style="color:var(--ev-disputed);">*required</span></label>
             <input type="url" name="url" id="sig-url" placeholder="https://…" style="width:100%;" />
+            <p class="meta" style="font-size:0.75rem;margin:0.25rem 0 0;">Stored exactly as entered. Unsafe destinations are rejected and a post is never merged with a different one.</p>
           </div>
           <div style="display:flex;gap:0.5rem;align-items:center;flex-wrap:wrap;">
             <button type="button" id="sig-ai-import-btn" class="btn btn-secondary" style="font-size:0.8rem;">AI Triage URL</button>
             <span id="sig-ai-import-status" class="meta" style="font-size:0.75rem;"></span>
           </div>
+          <div style="display:flex;gap:1rem;flex-wrap:wrap;">
+            <div style="flex:1;min-width:180px;">
+              <label for="sig-author-name" style="font-size:0.85rem;font-weight:600;display:block;margin-bottom:0.25rem;">Author / account name</label>
+              <input type="text" name="authorDisplayName" id="sig-author-name" maxlength="200" placeholder="e.g. Sarah Chen" style="width:100%;" />
+            </div>
+            <div style="flex:1;min-width:180px;">
+              <label for="sig-author-handle" style="font-size:0.85rem;font-weight:600;display:block;margin-bottom:0.25rem;">Author handle or account ID</label>
+              <input type="text" name="authorHandle" id="sig-author-handle" maxlength="200" placeholder="e.g. u/sarahchen" style="width:100%;" />
+            </div>
+          </div>
+          <p class="meta" style="font-size:0.75rem;margin:-0.5rem 0 0;">One of the two author fields is required so the post keeps its attribution.</p>
           <div>
-            <label for="sig-reason" style="font-size:0.85rem;font-weight:600;display:block;margin-bottom:0.25rem;">Why this matters <span style="color:var(--ev-disputed);">*required</span> <span class="meta" style="font-weight:400;">(10–1000 chars)</span></label>
-            <textarea name="reason" id="sig-reason" rows="2" placeholder="What makes this signal worth reviewing?…" style="width:100%;resize:vertical;"></textarea>
+            <label for="sig-post-text" style="font-size:0.85rem;font-weight:600;display:block;margin-bottom:0.25rem;">Post text as supplied by the editor <span class="meta" style="font-weight:400;">(optional, max 8000 chars)</span></label>
+            <textarea name="postText" id="sig-post-text" rows="4" maxlength="8000" placeholder="Copy the post text here exactly as it appears…" style="width:100%;resize:vertical;"></textarea>
+            <p class="meta" style="font-size:0.75rem;margin:0.25rem 0 0;">Retained as unverified editor-supplied text. TRACE never treats it as an independently confirmed statement.</p>
           </div>
           <div style="display:flex;gap:1rem;flex-wrap:wrap;">
             <div style="flex:1;min-width:180px;">
-              <label for="sig-author-name" style="font-size:0.85rem;font-weight:600;display:block;margin-bottom:0.25rem;">Author display name <span class="meta" style="font-weight:400;">(optional)</span></label>
-              <input type="text" name="authorDisplayName" id="sig-author-name" placeholder="e.g. Sarah Chen" style="width:100%;" />
+              <label for="sig-published-at" style="font-size:0.85rem;font-weight:600;display:block;margin-bottom:0.25rem;">Publication time <span class="meta" style="font-weight:400;">(UTC, when known)</span></label>
+              <input type="datetime-local" name="originalPublishedAt" id="sig-published-at" style="width:100%;" />
             </div>
             <div style="flex:1;min-width:180px;">
-              <label for="sig-author-handle" style="font-size:0.85rem;font-weight:600;display:block;margin-bottom:0.25rem;">Author handle <span class="meta" style="font-weight:400;">(optional)</span></label>
-              <input type="text" name="authorHandle" id="sig-author-handle" placeholder="e.g. @sarahchen" style="width:100%;" />
+              <label style="font-size:0.85rem;font-weight:600;display:block;margin-bottom:0.25rem;">Capture time</label>
+              <p class="meta" style="font-size:0.8rem;margin:0;">Recorded by the server when the post is saved.</p>
             </div>
           </div>
           <div>
-            <label for="sig-notes" style="font-size:0.85rem;font-weight:600;display:block;margin-bottom:0.25rem;">Reviewer notes <span class="meta" style="font-weight:400;">(optional)</span></label>
-            <textarea name="notes" id="sig-notes" rows="2" placeholder="Notes about the signal…" style="width:100%;resize:vertical;"></textarea>
+            <label for="sig-reason" style="font-size:0.85rem;font-weight:600;display:block;margin-bottom:0.25rem;">Why this matters <span class="meta" style="font-weight:400;">(optional, 10–1000 chars)</span></label>
+            <textarea name="reason" id="sig-reason" rows="2" maxlength="1000" placeholder="What makes this signal worth reviewing?…" style="width:100%;resize:vertical;"></textarea>
+          </div>
+          <div>
+            <label for="sig-notes" style="font-size:0.85rem;font-weight:600;display:block;margin-bottom:0.25rem;">Supporting context or notes <span class="meta" style="font-weight:400;">(optional, max 4000 chars)</span></label>
+            <textarea name="notes" id="sig-notes" rows="2" maxlength="4000" placeholder="Context the reviewer needs, related links, cautions…" style="width:100%;resize:vertical;"></textarea>
           </div>
         </div>
         <div style="margin-top:1rem;">
-          <button type="submit" class="btn btn-primary">Submit Signal</button>
+          <button type="submit" class="btn btn-primary">Capture Post</button>
         </div>
       </form>}
     </section>
 
-    <!-- Pending signals -->
+    <!-- Captured signals -->
     <section>
-      <h2>Pending Signals</h2>
+      <h2>Captured Signals</h2>
       {loadError ? <div class="card"><p class="meta" style="color:var(--ev-disputed);">{loadError}</p></div> :
-       signals.length === 0 ? <div class="card" style="text-align:center;padding:2rem;"><p class="meta">No signals submitted yet.</p></div> :
+       signals.length === 0 ? <div class="card" style="text-align:center;padding:2rem;"><p class="meta">No signals captured yet.</p></div> :
        <div style="display:flex;flex-direction:column;gap:0.65rem;">
         {signals.map((s) => (
           <div class="card" style="padding:0.75rem 1rem;">
@@ -182,14 +224,30 @@ try {
                   <span class="badge badge-sm" style="font-size:0.65rem;">{s.platform}</span>
                   <span class="badge badge-sm" style="font-size:0.65rem;background:var(--surface-1);">{s.review_status}</span>
                   <span class="badge badge-sm" style="font-size:0.65rem;background:var(--surface-1);">{s.evidence_status}</span>
+                  <span class="meta" style="font-size:0.65rem;">signal #{s.id}</span>
                 </div>
                 <a href={s.canonical_url} target="_blank" rel="noopener" style="font-weight:550;font-size:0.9rem;word-break:break-all;">{s.canonical_url.slice(0, 100)}{s.canonical_url.length > 100 ? "…" : ""}</a>
-                {s.author_display_name ? <span class="meta" style="font-size:0.75rem;"> — {s.author_display_name}{s.author_handle ? ` (${s.author_handle})` : ""}</span> : null}
-                <p class="meta" style="font-size:0.8rem;margin-top:0.35rem;">{s.submission_reason.slice(0, 200)}{s.submission_reason.length > 200 ? "…" : ""}</p>
-                {s.reviewer_notes ? <p class="meta" style="font-size:0.75rem;color:var(--muted);margin-top:0.2rem;">Notes: {s.reviewer_notes.slice(0, 150)}{s.reviewer_notes.length > 150 ? "…" : ""}</p> : null}
+                {s.author_display_name || s.author_handle ? <span class="meta" style="font-size:0.75rem;"> — {s.author_display_name ?? "unknown name"}{s.author_handle ? ` (${s.author_handle})` : ""}</span> : null}
+                {s.original_published_at ? <p class="meta" style="font-size:0.7rem;margin-top:0.25rem;">Published {new Date(s.original_published_at).toLocaleString("en-GB")}</p> : <p class="meta" style="font-size:0.7rem;margin-top:0.25rem;">Publication time not known</p>}
+                {s.submission_reason ? <p class="meta" style="font-size:0.8rem;margin-top:0.35rem;">Why it matters: {s.submission_reason.slice(0, 200)}{s.submission_reason.length > 200 ? "…" : ""}</p> : null}
+                {s.post_text ? (
+                  <div style="margin-top:0.5rem;padding:0.5rem 0.65rem;background:var(--surface-2);border-left:3px solid var(--surface-3, var(--muted));border-radius:var(--radius);">
+                    <p class="meta" style="font-size:0.65rem;margin:0 0 0.25rem;text-transform:uppercase;letter-spacing:0.04em;">Editor-supplied post text — unverified</p>
+                    <p style="margin:0;font-size:0.85rem;white-space:pre-wrap;">{s.post_text.slice(0, 600)}{s.post_text.length > 600 ? "…" : ""}</p>
+                  </div>
+                ) : null}
+                {s.reviewer_notes ? <p class="meta" style="font-size:0.75rem;color:var(--muted);margin-top:0.2rem;">Context: {s.reviewer_notes.slice(0, 150)}{s.reviewer_notes.length > 150 ? "…" : ""}</p> : null}
                 {s.trace_summary ? <p class="meta" style="font-size:0.75rem;margin-top:0.2rem;color:var(--ev-confirmed);">Summary: {s.trace_summary.slice(0, 200)}</p> : null}
+                {s.related_story_cluster_id ? (
+                  <p class="meta" style="font-size:0.7rem;margin-top:0.3rem;">
+                    Linked to story #{s.related_story_cluster_id}
+                    {stories.find((story) => story.id === s.related_story_cluster_id) ? ` — ${stories.find((story) => story.id === s.related_story_cluster_id)!.title.slice(0, 80)}` : ""}
+                    {s.story_linked_by ? ` · linked by ${s.story_linked_by}` : ""}
+                  </p>
+                ) : null}
                 {s.reviewed_by ? <p class="meta" style="font-size:0.7rem;margin-top:0.3rem;">Reviewed by {s.reviewed_by} · {s.reviewed_at ? new Date(s.reviewed_at).toLocaleString("en-GB") : "—"}</p> : null}
-                <p class="meta" style="font-size:0.7rem;margin-top:0.3rem;">Submitted by {s.submitted_by} · {s.submitted_at ? new Date(s.submitted_at).toLocaleString("en-GB") : "—"}</p>
+                <p class="meta" style="font-size:0.7rem;margin-top:0.3rem;">Captured by {s.submitted_by} · {s.submitted_at ? new Date(s.submitted_at).toLocaleString("en-GB") : "—"}</p>
+                {s.post_identity_key ? <p class="meta" style="font-size:0.65rem;margin-top:0.2rem;">Post identity: {s.post_identity_key}</p> : null}
               </div>
               {s.review_status === "pending" && isPublisher ? (
                 <div style="display:flex;flex-direction:column;gap:0.35rem;min-width:120px;">
@@ -206,6 +264,21 @@ try {
                     <button type="submit" class="btn btn-secondary" style="font-size:0.7rem;padding:0.25rem 0.5rem;width:100%;">Reject</button>
                   </form>
                 </div>
+              ) : s.review_status === "approved" && isPublisher && stories.length > 0 ? (
+                <form method="POST" style="display:flex;flex-direction:column;gap:0.35rem;min-width:180px;">
+                  <input type="hidden" name="_action" value="link" />
+                  <input type="hidden" name="id" value={String(s.id)} />
+                  <label for={`sig-story-${s.id}`} style="font-size:0.7rem;font-weight:600;">Link to a story</label>
+                  <select name="storyId" id={`sig-story-${s.id}`} style="font-size:0.7rem;width:100%;">
+                    <option value="">— Select story —</option>
+                    {stories.map((story) => (
+                      <option value={String(story.id)} selected={story.id === s.related_story_cluster_id}>
+                        #{story.id} — {story.title.slice(0, 60)}
+                      </option>
+                    ))}
+                  </select>
+                  <button type="submit" class="btn btn-secondary" style="font-size:0.7rem;padding:0.25rem 0.5rem;">Link story</button>
+                </form>
               ) : (
                 <span class="badge" style="font-size:0.7rem;background:var(--surface-1);">{s.review_status}</span>
               )}

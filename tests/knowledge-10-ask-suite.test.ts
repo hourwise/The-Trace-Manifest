@@ -49,3 +49,5 @@ for (const rule of ["never treated as one 32 gb device", "not active parameters"
 }
 
 console.log("knowledge-10 Ask evaluation suite fixture tests passed");
+// CONTENT-READY-02: manual Knowledge authoring workflow (package.json is N4-bound).
+import "./content-ready-02-knowledge-authoring.test";

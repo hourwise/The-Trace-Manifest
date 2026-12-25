@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync, readdirSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { SQLiteD1 } from "./sqlite-d1";
 
 // Migration 0077 (TRACE-EDITORIAL-DEDUPE-R1) against a local database shaped
@@ -90,9 +90,8 @@ function seedLegacy(db: SQLiteD1): void {
   db.close();
 }
 
-// 6. 0072 stays reserved and untouched.
+// 6. 0077 remains independent of scheduler migration 0072.
 {
-  assert.equal(readdirSync("db").some((file) => file.startsWith("migration-0072")), false, "no 0072 file on this branch");
   assert.doesNotMatch(statements.join(" "), /scheduler|lease/i, "0077 touches no scheduler objects");
 }
 

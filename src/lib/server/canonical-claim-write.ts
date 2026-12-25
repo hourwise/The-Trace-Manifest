@@ -15,6 +15,11 @@ export interface CanonicalClaimWriteInput {
   confidence: number;
   extractionMethod: string;
   extractionVersion: string;
+  /** Story-targeted extraction: every write is conditional, inside the same
+   *  batch, on the story still being current and still containing the feed
+   *  item, and an already-existing assertion still gets its missing story link.
+   *  The queue runner leaves this unset and keeps its original behaviour. */
+  selectedStory?: boolean;
 }
 
 export interface CanonicalClaimWriteResult {
@@ -27,6 +32,9 @@ export interface CanonicalClaimWriteResult {
   canonicalClaimInserted: boolean;
   inserted: boolean;
   storyClaimInserted: boolean | null;
+  /** Selected-story writes only: the link was refused because the canonical
+   *  claim was not current (CURRENT_CLAIM_SQL) at write time. */
+  storyClaimRefused?: boolean;
 }
 
 /**
@@ -54,6 +62,24 @@ export async function writeCanonicalClaim(
   const existing = await db.prepare(
     "SELECT id FROM claim_assertions WHERE id = ?",
   ).bind(assertionId).first<{ id: string }>();
+  if (existing && input.selectedStory && input.clusterId != null) {
+    const [, link] = await db.batch([
+      selectedStoryGuard(db, input.clusterId, input.feedItemId),
+      storyClaimStatement(db, input.clusterId, canonicalClaimId, input.materiality, input.feedItemId, true),
+    ]);
+    return {
+      canonicalClaimId,
+      assertionId,
+      sourceDocumentVersionId: sourceVersionId,
+      sourceDocumentId,
+      sourceDocumentInserted: null,
+      sourceDocumentVersionInserted: null,
+      canonicalClaimInserted: false,
+      inserted: false,
+      storyClaimInserted: rowInserted(link),
+      storyClaimRefused: !rowInserted(link) && !await storyClaimExists(db, input.clusterId, canonicalClaimId),
+    };
+  }
   if (existing) {
     return {
       canonicalClaimId,
@@ -114,20 +140,15 @@ export async function writeCanonicalClaim(
       input.extractionMethod, input.extractionVersion, Math.max(0, Math.min(1, input.confidence)),
     ),
   ];
+  const guarded = !!input.selectedStory && input.clusterId != null;
   if (input.clusterId != null) {
-    statements.push(db.prepare(`
-      INSERT OR IGNORE INTO story_claims
-        (story_cluster_id, canonical_claim_id, role, materiality, display_order)
-      VALUES (?, ?, ?, ?, ?)
-    `).bind(
-      input.clusterId, canonicalClaimId,
-      input.materiality === "high" || input.materiality === "critical" ? "primary" : "supporting",
-      input.materiality, input.feedItemId,
-    ));
+    statements.push(storyClaimStatement(db, input.clusterId, canonicalClaimId, input.materiality, input.feedItemId, guarded));
   }
-  const results = await db.batch(statements);
-  const assertionResult = results[results.length - (input.clusterId != null ? 1 : 0) - 1];
-  const storyClaimResult = input.clusterId != null ? results[results.length - 1] : undefined;
+  const results = (await db.batch(guarded
+    ? [selectedStoryGuard(db, input.clusterId!, input.feedItemId), ...statements]
+    : statements)).slice(guarded ? 1 : 0);
+  const assertionResult = results[5];
+  const storyClaimResult = input.clusterId != null ? results[6] : undefined;
   return {
     canonicalClaimId,
     assertionId,
@@ -138,7 +159,71 @@ export async function writeCanonicalClaim(
     canonicalClaimInserted: rowInserted(results[4]),
     inserted: rowInserted(assertionResult),
     storyClaimInserted: input.clusterId != null ? rowInserted(storyClaimResult) : null,
+    ...(guarded ? {
+      storyClaimRefused: !rowInserted(storyClaimResult) && !await storyClaimExists(db, input.clusterId!, canonicalClaimId),
+    } : {}),
   };
+}
+
+export const STALE_STORY_SELECTION = "stale_story_selection";
+
+/** Aborts the whole batch (json() of a non-JSON code fails) unless the story is
+ *  current and still contains the feed item, so a stale selection writes
+ *  nothing. The same idiom guards imported-proposal promotion. */
+export function selectedStoryGuard(db: D1Database, clusterId: number, feedItemId: number): D1PreparedStatement {
+  return db.prepare(`
+    SELECT json(CASE WHEN EXISTS (
+        SELECT 1 FROM story_clusters
+        WHERE id = ? AND publication_status NOT IN ('withdrawn', 'superseded')
+      ) AND EXISTS (
+        SELECT 1 FROM story_cluster_members WHERE cluster_id = ? AND feed_item_id = ?
+      ) THEN '{}' ELSE '${STALE_STORY_SELECTION}' END)
+  `).bind(clusterId, clusterId, feedItemId);
+}
+
+/** The existing current-claim predicate (ask, public evidence, knowledge
+ *  matching, related evidence): corrected, superseded and retired claims are
+ *  no longer current; active, qualified and disputed claims are. */
+export const INACTIVE_CLAIM_STATES = ["corrected", "superseded", "retired"] as const;
+export const CURRENT_CLAIM_SQL = `current_state NOT IN (${INACTIVE_CLAIM_STATES.map((state) => `'${state}'`).join(", ")})`;
+
+/** With `requireCurrent`, the link is written only if the claim is current at
+ *  write time, inside the same batch; a non-current claim is never linked. */
+export function storyClaimStatement(
+  db: D1Database,
+  clusterId: number,
+  canonicalClaimId: string,
+  materiality: CanonicalClaimWriteInput["materiality"],
+  feedItemId: number,
+  requireCurrent = false,
+): D1PreparedStatement {
+  const values = [
+    clusterId, canonicalClaimId,
+    materiality === "high" || materiality === "critical" ? "primary" : "supporting",
+    materiality, feedItemId,
+  ];
+  if (!requireCurrent) {
+    return db.prepare(`
+      INSERT OR IGNORE INTO story_claims
+        (story_cluster_id, canonical_claim_id, role, materiality, display_order)
+      VALUES (?, ?, ?, ?, ?)
+    `).bind(...values);
+  }
+  return db.prepare(`
+    INSERT OR IGNORE INTO story_claims
+      (story_cluster_id, canonical_claim_id, role, materiality, display_order)
+    SELECT ?, ?, ?, ?, ?
+    WHERE EXISTS (SELECT 1 FROM canonical_claims WHERE id = ? AND ${CURRENT_CLAIM_SQL})
+  `).bind(...values, canonicalClaimId);
+}
+
+/** A conditional link that inserted nothing either already existed or was
+ *  refused because the claim was not current at write time; links are not
+ *  removed by extraction, so a missing link after the write means refused. */
+export async function storyClaimExists(db: D1Database, clusterId: number, canonicalClaimId: string): Promise<boolean> {
+  return !!await db.prepare(
+    "SELECT 1 AS linked FROM story_claims WHERE story_cluster_id = ? AND canonical_claim_id = ?",
+  ).bind(clusterId, canonicalClaimId).first();
 }
 
 // Each write is a single-row INSERT OR IGNORE, so any change means the row was

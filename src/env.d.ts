@@ -7,10 +7,12 @@ interface CloudflarePagesEnv {
   DB: D1Database;
   DEEPSEEK_API_KEY?: string;
   TRACE_ENVIRONMENT?: string;
+  TRACE_NEWS_IMPORT_ENABLED?: string;
   TRACE_ASK_MODE?: string;
   TRACE_ALLOWED_ORIGINS?: string;
   TRACE_VISITOR_HASH_SECRET?: string;
   TRACE_INTERNAL_SERVICE_SECRET?: string;
+  TRACE_IMPORTER_SECRET?: string;
   TRACE_INGESTION_WORKER_URL?: string;
   CF_ACCESS_TEAM_DOMAIN?: string;
   CF_ACCESS_AUD?: string;

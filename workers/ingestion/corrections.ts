@@ -4,6 +4,11 @@
 // should be visible. The site should not silently rewrite history."
 // Runs within Worker CPU limits; no external AI dependency.
 import { recalculateEvidenceScores } from "../../src/lib/server/evidence-recalculation";
+import {
+  EDITORIAL_CORRECTION_BY,
+  buildPublishedStoryGuardStatements,
+  sanitizeCorrectionBy,
+} from "../../src/lib/server/published-story-guard";
 
 // ============================================================
 // Types
@@ -82,8 +87,10 @@ export async function recordClusterCorrection(
 
   // Get current cluster info for the previous_evidence_status
   const cluster = await db.prepare(
-    "SELECT evidence_status, title, publication_status FROM story_clusters WHERE id = ?"
-  ).bind(input.clusterId).first<{ evidence_status: string; title: string; publication_status: string }>();
+    "SELECT evidence_status, title, publication_status, is_published FROM story_clusters WHERE id = ?"
+  ).bind(input.clusterId).first<{
+    evidence_status: string; title: string; publication_status: string; is_published: number | null;
+  }>();
   if (!cluster || cluster.publication_status !== "published") {
     throw new Error("Corrections may only be recorded against a published story.");
   }
@@ -92,7 +99,37 @@ export async function recordClusterCorrection(
 
   const targetStatus = input.updatedEvidenceStatus ?? "corrected";
   const approvalId = crypto.randomUUID();
-  const [inserted] = await db.batch([
+  const correctionBy = sanitizeCorrectionBy(input.correctedBy || EDITORIAL_CORRECTION_BY);
+  const guardedStory = buildPublishedStoryGuardStatements(
+    db,
+    {
+      id: input.clusterId,
+      evidence_status: cluster.evidence_status,
+      publication_status: cluster.publication_status,
+      is_published: cluster.is_published,
+    },
+    { evidence_status: targetStatus },
+    db.prepare(
+      `UPDATE story_clusters SET evidence_status = ?, updated_at = datetime('now') WHERE id = ?`
+    ).bind(targetStatus, input.clusterId),
+    {
+      correctedBy: correctionBy,
+      reason: input.reason,
+      correctionOverride: {
+        field: "evidence_status",
+        correctionType: input.correctionType,
+        previousStatement: input.previousStatement,
+        updatedStatement: input.updatedStatement,
+        previousEvidenceStatus,
+        updatedEvidenceStatus: targetStatus,
+        reason: input.reason,
+        evidenceUrl: input.evidenceUrl ?? null,
+        impact: input.impact ?? null,
+        force: true,
+      },
+    },
+  );
+  const results = await db.batch([
     db.prepare(
       `INSERT INTO evidence_change_approvals
        (id, change_kind, target_type, target_id, previous_status, proposed_status,
@@ -104,25 +141,13 @@ export async function recordClusterCorrection(
       JSON.stringify({ correctionType: input.correctionType, evidenceUrl: input.evidenceUrl ?? null }),
       input.humanApprovalNote.trim(), `correction:${approvalId}`,
     ),
-    db.prepare(
-      `INSERT INTO corrections
-       (cluster_id, correction_type, previous_statement, updated_statement,
-        previous_evidence_status, updated_evidence_status, reason, evidence_url, impact, corrected_by)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-    ).bind(
-      input.clusterId, input.correctionType, input.previousStatement, input.updatedStatement,
-      previousEvidenceStatus, targetStatus, input.reason, input.evidenceUrl ?? null,
-      input.impact ?? null, input.correctedBy,
-    ),
-    db.prepare(
-      `UPDATE story_clusters SET evidence_status = ?, updated_at = datetime('now') WHERE id = ?`
-    ).bind(targetStatus, input.clusterId),
+    ...guardedStory,
     db.prepare(
       `UPDATE feed_items SET ingestion_status = 'classified'
        WHERE id IN (SELECT feed_item_id FROM story_cluster_members WHERE cluster_id = ?)`
     ).bind(input.clusterId),
   ]);
-  const correctionId = inserted.meta.last_row_id;
+  const correctionId = results[1].meta.last_row_id;
 
   await recalculateEvidenceScores(db, {
     storyIds: [input.clusterId],
@@ -154,7 +179,8 @@ export async function recordClaimCorrection(
   const claim = await db.prepare(`
     SELECT cc.id AS canonical_claim_id, ca.id AS assertion_id,
            cc.canonical_text, cc.current_state,
-           sc.id AS cluster_id, sc.publication_status
+           sc.id AS cluster_id, sc.publication_status,
+           sc.evidence_status AS cluster_evidence_status, sc.is_published AS cluster_is_published
     FROM legacy_claim_cutover map
     JOIN canonical_claims cc ON cc.id = map.canonical_claim_id
     JOIN claim_assertions ca
@@ -173,6 +199,8 @@ export async function recordClaimCorrection(
     current_state: string;
     cluster_id: number;
     publication_status: string;
+    cluster_evidence_status: string;
+    cluster_is_published: number | null;
   }>();
   if (!claim || claim.publication_status !== "published") {
     throw new Error("Corrections may only be recorded against claims in a published story.");
@@ -182,8 +210,40 @@ export async function recordClaimCorrection(
   const targetStatus = input.updatedEvidenceStatus ?? "corrected";
   const correctionAssertionId = `canonical-correction-${crypto.randomUUID()}`;
   const approvalId = crypto.randomUUID();
+  const correctionBy = sanitizeCorrectionBy(input.correctedBy || EDITORIAL_CORRECTION_BY);
+  const guardedStory = buildPublishedStoryGuardStatements(
+    db,
+    {
+      id: claim.cluster_id,
+      evidence_status: claim.cluster_evidence_status,
+      publication_status: claim.publication_status,
+      is_published: claim.cluster_is_published,
+    },
+    { evidence_status: targetStatus },
+    db.prepare(
+      `UPDATE story_clusters SET evidence_status = ?, updated_at = datetime('now')
+       WHERE id = ? AND evidence_status NOT IN ('corrected', 'superseded', 'outdated')`
+    ).bind(targetStatus, claim.cluster_id),
+    {
+      correctedBy: correctionBy,
+      reason: input.reason,
+      correctionOverride: {
+        field: "evidence_status",
+        correctionType: input.correctionType,
+        previousStatement: input.previousStatement,
+        updatedStatement: input.updatedStatement,
+        previousEvidenceStatus,
+        updatedEvidenceStatus: targetStatus,
+        reason: input.reason,
+        evidenceUrl: input.evidenceUrl ?? null,
+        impact: input.impact ?? null,
+        claimId: input.claimId,
+        force: true,
+      },
+    },
+  );
 
-  const [inserted] = await db.batch([
+  const results = await db.batch([
     db.prepare(
       `INSERT INTO evidence_change_approvals
        (id, change_kind, target_type, target_id, previous_status, proposed_status,
@@ -195,16 +255,7 @@ export async function recordClaimCorrection(
       JSON.stringify({ correctionType: input.correctionType, legacyClaimId: input.claimId, evidenceUrl: input.evidenceUrl ?? null }),
       input.humanApprovalNote.trim(), `correction:${approvalId}`,
     ),
-    db.prepare(
-      `INSERT INTO corrections
-       (cluster_id, claim_id, correction_type, previous_statement, updated_statement,
-        previous_evidence_status, updated_evidence_status, reason, evidence_url, impact, corrected_by)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-    ).bind(
-      claim.cluster_id, input.claimId, input.correctionType, input.previousStatement,
-      input.updatedStatement, previousEvidenceStatus, targetStatus,
-      input.reason, input.evidenceUrl ?? null, input.impact ?? null, input.correctedBy,
-    ),
+    ...guardedStory,
     db.prepare(
       `UPDATE canonical_claims
        SET current_state = CASE
@@ -227,12 +278,8 @@ export async function recordClaimCorrection(
       correctionAssertionId, claim.canonical_claim_id, input.claimId,
       input.updatedStatement, input.correctedBy,
     ),
-    db.prepare(
-      `UPDATE story_clusters SET evidence_status = ?, updated_at = datetime('now')
-       WHERE id = ? AND evidence_status NOT IN ('corrected', 'superseded', 'outdated')`
-    ).bind(targetStatus, claim.cluster_id),
   ]);
-  const correctionId = inserted.meta.last_row_id;
+  const correctionId = results[1].meta.last_row_id;
 
   await recalculateEvidenceScores(db, {
     claimIds: [claim.canonical_claim_id],

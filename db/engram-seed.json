@@ -1,0 +1,4448 @@
+{
+  "inference_engines": [
+    {
+      "slug": "llama-cpp",
+      "name": "llama.cpp",
+      "architectures": [
+        "CUDA",
+        "ROCm",
+        "Vulkan",
+        "SYCL",
+        "Metal",
+        "CPU"
+      ],
+      "formats": [
+        "GGUF"
+      ],
+      "setup_notes": "Build the backend required by the target GPU and load GGUF weights with the corresponding runtime backend."
+    },
+    {
+      "slug": "radiance",
+      "name": "Radiance",
+      "architectures": [
+        "ROCm"
+      ],
+      "formats": [
+        "RAD",
+        "GGUF",
+        "FP8",
+        "MXFP4"
+      ],
+      "setup_notes": "Standalone C++20/HIP engine for AMD RDNA 4 (gfx1201 R9700 / RX 9070 on Linux ROCm 7.2–10.1). Custom RDNA 4 fused-MoE kernels, FP8/MXFP4, multi-card TP1/2/4; requires Resizable BAR enabled.",
+      "repo_url": "https://codeberg.org/StillDeadcode/radiance"
+    },
+    {
+      "slug": "strata",
+      "name": "Strata",
+      "architectures": [
+        "CUDA",
+        "ROCm",
+        "SYCL",
+        "Metal"
+      ],
+      "formats": [
+        "GGUF",
+        "NVFP4",
+        "STRATA"
+      ],
+      "setup_notes": "Original 3-tier MoE engine (VRAM hot experts + pinned RAM + NVMe cold tables). Cross-platform NVIDIA CUDA, AMD ROCm/HIP, Intel Arc Linux, Apple Silicon, Strix Halo & DGX Spark; 64 GB+ RAM recommended for 100B+ MoEs.",
+      "repo_url": "https://github.com/Niko1221/Strata"
+    },
+    {
+      "slug": "basalt-ada",
+      "name": "Basalt-Ada",
+      "architectures": [
+        "CUDA"
+      ],
+      "formats": [
+        "NVFP4",
+        "BASALT",
+        "GGUF"
+      ],
+      "setup_notes": "Community port of Basalt for NVIDIA Ada Lovelace (sm_89 RTX 40-series); compile with -DPEER_AMPERE=ON to attach RTX 30-series cards as secondary expert tiers.",
+      "repo_url": "https://github.com/KurrynDev13/Basalt-Ada"
+    },
+    {
+      "slug": "vllm",
+      "name": "vLLM",
+      "architectures": [
+        "CUDA",
+        "ROCm",
+        "XPU"
+      ],
+      "formats": [
+        "FP8",
+        "MXFP4",
+        "NVFP4",
+        "INT8",
+        "INT4",
+        "GPTQ",
+        "AWQ",
+        "GGUF"
+      ],
+      "setup_notes": "Select a backend and quantization format supported by the installed vLLM release and target GPU."
+    },
+    {
+      "slug": "ollama",
+      "name": "Ollama",
+      "architectures": [
+        "CUDA",
+        "ROCm",
+        "Vulkan",
+        "Metal",
+        "CPU"
+      ],
+      "formats": [
+        "GGUF"
+      ],
+      "setup_notes": "Pull a supported GGUF model and run it with the Ollama runtime for the target platform."
+    },
+    {
+      "slug": "project-maya",
+      "name": "Project Maya",
+      "architectures": [
+        "CUDA",
+        "ROCm"
+      ],
+      "formats": [
+        "GGUF",
+        "EXL3",
+        "FP8"
+      ],
+      "setup_notes": "Heavier rewrite of Strata for massive MoEs (GLM-5.3 744B, DeepSeek-V4.1) with 3-tier VRAM/RAM/NVMe streaming. Supports NVIDIA Volta+ (up to 16 GPUs) & AMD ROCm 7 (RX 7900, R9700, RX 9070, Strix Halo).",
+      "repo_url": "https://github.com/mw00/project-maya"
+    },
+    {
+      "slug": "ik-llama-cpp",
+      "name": "ik_llama.cpp",
+      "architectures": [
+        "CUDA",
+        "ROCm",
+        "Vulkan",
+        "CPU"
+      ],
+      "formats": [
+        "GGUF",
+        "IQ2_K",
+        "IQ3_K",
+        "IQ4_K"
+      ],
+      "setup_notes": "Fork of llama.cpp with heavily optimized hybrid CPU+GPU MoE offload, flash-attention, and custom IQK quants. Ideal for offloading DeepSeek/Qwen MoE across VRAM + DDR4/DDR5 RAM on Linux."
+    },
+    {
+      "slug": "ktransformers",
+      "name": "KTransformers",
+      "architectures": [
+        "CUDA",
+        "CPU"
+      ],
+      "formats": [
+        "GGUF",
+        "FP8"
+      ],
+      "setup_notes": "Heterogeneous MoE inference engine using Intel AMX / AVX-512 CPU kernels paired with a single GPU for attention/KV cache. Linux-only; requires high-channel-count DDR4/DDR5 RAM."
+    },
+    {
+      "slug": "sglang",
+      "name": "SGLang",
+      "architectures": [
+        "CUDA",
+        "ROCm"
+      ],
+      "formats": [
+        "FP8",
+        "FP16",
+        "AWQ",
+        "GPTQ",
+        "INT4"
+      ],
+      "setup_notes": "High-throughput RadixAttention serving engine for Linux CUDA (sm_80+) and ROCm datacenter GPUs."
+    },
+    {
+      "slug": "koboldcpp",
+      "name": "KoboldCpp",
+      "architectures": [
+        "CUDA",
+        "ROCm",
+        "Vulkan",
+        "Metal",
+        "CPU"
+      ],
+      "formats": [
+        "GGUF"
+      ],
+      "setup_notes": "Single-binary llama.cpp-based runner with web UI, context shifting, and image/TTS hooks across Windows, Linux, and macOS."
+    },
+    {
+      "slug": "exllamav3",
+      "name": "ExLlamaV2 / ExLlamaV3 (TabbyAPI)",
+      "architectures": [
+        "CUDA",
+        "ROCm"
+      ],
+      "formats": [
+        "EXL2",
+        "EXL3"
+      ],
+      "setup_notes": "Ultra-fast GPU-only quantized LLM engine (EXL2/EXL3) with tensor parallelism and speculative decoding. Best when model fits 100% in VRAM."
+    },
+    {
+      "slug": "mlx",
+      "name": "Apple MLX (mlx-lm / mlx-vlm / mlx-audio)",
+      "architectures": [
+        "Metal"
+      ],
+      "formats": [
+        "MLX",
+        "SAFETENSORS",
+        "4BIT",
+        "8BIT"
+      ],
+      "setup_notes": "Apple Silicon native unified-memory framework for macOS and iOS/iPadOS. Fastest option for LLMs, VLMs, Whisper, and Kokoro/Flux on Mac."
+    },
+    {
+      "slug": "lm-studio",
+      "name": "LM Studio",
+      "architectures": [
+        "CUDA",
+        "ROCm",
+        "Vulkan",
+        "Metal",
+        "CPU"
+      ],
+      "formats": [
+        "GGUF",
+        "MLX"
+      ],
+      "setup_notes": "Desktop GUI & headless server (lms) wrapping llama.cpp and MLX on Windows, Linux, and macOS."
+    },
+    {
+      "slug": "open-webui",
+      "name": "Open WebUI",
+      "architectures": [
+        "CUDA",
+        "ROCm",
+        "Vulkan",
+        "Metal",
+        "CPU"
+      ],
+      "formats": [
+        "OpenAI-API",
+        "Ollama"
+      ],
+      "setup_notes": "Self-hosted chat, RAG, TTS/STT, and image-gen frontend connecting to Ollama, llama.cpp, vLLM, Radiance, Strata, or ComfyUI."
+    },
+    {
+      "slug": "comfyui",
+      "name": "ComfyUI",
+      "architectures": [
+        "CUDA",
+        "ROCm",
+        "Vulkan",
+        "DirectML",
+        "Metal",
+        "CPU"
+      ],
+      "formats": [
+        "SAFETENSORS",
+        "FP8",
+        "GGUF",
+        "NF4"
+      ],
+      "setup_notes": "Node-based generative AI studio for FLUX, SDXL, Wan 2.1/2.2, HunyuanVideo, FramePack, LTX-Video, Kokoro/Audio, and Hunyuan3D. Supports GGUF/FP8 weight offloading on low-VRAM GPUs."
+    },
+    {
+      "slug": "sd-webui-forge",
+      "name": "SD WebUI Forge / Automatic1111 / InvokeAI",
+      "architectures": [
+        "CUDA",
+        "ROCm",
+        "DirectML",
+        "Metal"
+      ],
+      "formats": [
+        "SAFETENSORS",
+        "FP8",
+        "GGUF",
+        "NF4"
+      ],
+      "setup_notes": "Web frontends for Stable Diffusion, SDXL, and FLUX; Forge adds aggressive VRAM management for 6-12 GB GPUs."
+    },
+    {
+      "slug": "blender-ai",
+      "name": "Blender (Cycles GPU + AI Mesh/Texture Bridges)",
+      "architectures": [
+        "CUDA",
+        "OptiX",
+        "ROCm",
+        "HIP",
+        "oneAPI",
+        "Metal",
+        "Vulkan"
+      ],
+      "formats": [
+        "GLB",
+        "OBJ",
+        "USD",
+        "EXR"
+      ],
+      "setup_notes": "3D creation suite with GPU raytracing (OptiX/CUDA/HIP/Metal/oneAPI) plus local AI add-ons bridging ComfyUI, Hunyuan3D-2, Trellis, and TripoSR for text/image-to-3D mesh generation."
+    },
+    {
+      "slug": "faster-whisper-speaches",
+      "name": "Faster-Whisper / Speaches / Kokoro-FastAPI",
+      "architectures": [
+        "CUDA",
+        "ROCm",
+        "Metal",
+        "CPU"
+      ],
+      "formats": [
+        "CTranslate2",
+        "ONNX",
+        "GGUF",
+        "SAFETENSORS"
+      ],
+      "setup_notes": "OpenAI-compatible local speech-to-text (Whisper/Parakeet) and text-to-speech (Kokoro, F5-TTS, Orpheus, Piper) audio servers."
+    },
+    {
+      "slug": "cuda-toolkit",
+      "name": "NVIDIA CUDA Toolkit",
+      "architectures": [
+        "CUDA"
+      ],
+      "formats": [
+        "FP16",
+        "BF16",
+        "FP8",
+        "NVFP4",
+        "INT8",
+        "INT4"
+      ],
+      "setup_notes": "NVIDIA GPU compute stack. CUDA 12/13 dropped Kepler (sm_35/37); Pascal (sm_60/61) and Volta (sm_70) lack BF16/FP8/FlashAttention2."
+    },
+    {
+      "slug": "rocm-hip",
+      "name": "AMD ROCm / HIP",
+      "architectures": [
+        "ROCm"
+      ],
+      "formats": [
+        "FP16",
+        "BF16",
+        "FP8",
+        "INT4",
+        "GGUF"
+      ],
+      "setup_notes": "AMD Linux GPU compute stack (official on RDNA3/4 & CDNA; community/HSA_OVERRIDE_GFX_VERSION needed for RDNA2/Vega gfx906; Polaris gfx803 should use Vulkan)."
+    },
+    {
+      "slug": "vulkan-compute",
+      "name": "Vulkan Compute (llama.cpp / kompute)",
+      "architectures": [
+        "Vulkan"
+      ],
+      "formats": [
+        "GGUF"
+      ],
+      "setup_notes": "Cross-vendor GPU backend working on Windows, Linux, Android, old AMD Polaris/Vega, BC-250, Intel Arc, Steam Deck, and PS4/PS5 homebrew Linux without CUDA or ROCm."
+    },
+    {
+      "slug": "huawei-cann",
+      "name": "Huawei CANN (Ascend NPU Stack)",
+      "architectures": [
+        "CANN",
+        "Ascend"
+      ],
+      "formats": [
+        "OM",
+        "MindSpore",
+        "PyTorch-NPU",
+        "FP16",
+        "INT8"
+      ],
+      "setup_notes": "Compute Architecture for Neural Networks for Huawei Ascend 910B/310P NPUs on Linux (openEuler/Ubuntu ARM64/x86). Supported by MindIE, vLLM-Ascend, and llama.cpp CANN backend."
+    },
+    {
+      "slug": "zluda",
+      "name": "ZLUDA (CUDA-on-AMD Translation)",
+      "architectures": [
+        "ROCm",
+        "HIP"
+      ],
+      "formats": [
+        "CUDA-PTX"
+      ],
+      "setup_notes": "Drop-in CUDA translation layer running unmodified CUDA apps (e.g. ComfyUI, Blender, PyTorch) on AMD GPUs on Windows/Linux where native ROCm is missing."
+    },
+    {
+      "slug": "intel-sycl-openvino",
+      "name": "Intel oneAPI SYCL / OpenVINO / IPEX-LLM",
+      "architectures": [
+        "SYCL",
+        "XPU",
+        "CPU"
+      ],
+      "formats": [
+        "GGUF",
+        "INT4",
+        "FP16",
+        "OpenVINO-IR"
+      ],
+      "setup_notes": "Intel compute stacks for Arc discrete GPUs, Core Ultra iGPUs/NPUs, and Xeon AMX CPUs on Linux and Windows."
+    },
+    {
+      "slug": "directml",
+      "name": "Microsoft DirectML",
+      "architectures": [
+        "DirectML"
+      ],
+      "formats": [
+        "ONNX",
+        "SAFETENSORS"
+      ],
+      "setup_notes": "Windows-only DirectX 12 compute backend for AMD/Intel/NVIDIA GPUs without CUDA/ROCm; slower than native CUDA/Vulkan but high compatibility."
+    },
+    {
+      "slug": "maya-l",
+      "name": "Maya-L",
+      "architectures": [
+        "CUDA",
+        "ROCm"
+      ],
+      "formats": [
+        "GGUF"
+      ],
+      "setup_notes": "Experimental local inference engine; verify exact release and backend compatibility."
+    },
+    {
+      "slug": "paiton",
+      "name": "Paiton",
+      "architectures": [
+        "CUDA",
+        "ROCm"
+      ],
+      "formats": [
+        "GGUF"
+      ],
+      "setup_notes": "Experimental local inference engine."
+    },
+    {
+      "slug": "brilliance",
+      "name": "Brilliance (Windows R9700)",
+      "architectures": [
+        "ROCm",
+        "HIP"
+      ],
+      "formats": [
+        "RAD",
+        "GGUF"
+      ],
+      "setup_notes": "Native Windows 11 port of Radiance for single/dual/quad AMD R9700 (gfx1201) workstations with expert_tiered host RAM pooling (no WSL overhead; repo archived Dec 2026, community builds active).",
+      "repo_url": "https://codeberg.org/Dad_Vibes/Brilliance"
+    },
+    {
+      "slug": "adamant",
+      "name": "Adamant",
+      "architectures": [
+        "CUDA",
+        "ROCm"
+      ],
+      "formats": [
+        "GGUF"
+      ],
+      "setup_notes": "Experimental local inference engine."
+    },
+    {
+      "slug": "halocline",
+      "name": "Halocline",
+      "architectures": [
+        "CUDA",
+        "ROCm"
+      ],
+      "formats": [
+        "GGUF"
+      ],
+      "setup_notes": "Experimental local inference engine."
+    },
+    {
+      "slug": "tensorrt-llm",
+      "name": "NVIDIA TensorRT-LLM",
+      "architectures": [
+        "CUDA"
+      ],
+      "formats": [
+        "FP8",
+        "NVFP4",
+        "FP16",
+        "INT4",
+        "AWQ"
+      ],
+      "setup_notes": "NVIDIA maximum-throughput compiled engine for Ampere/Ada/Hopper/Blackwell (sm_80+)."
+    },
+    {
+      "slug": "mlc-llm",
+      "name": "MLC LLM",
+      "architectures": [
+        "CUDA",
+        "ROCm",
+        "Vulkan",
+        "Metal",
+        "WebGPU"
+      ],
+      "formats": [
+        "MLC"
+      ],
+      "setup_notes": "Universal compiler-based LLM engine targeting desktop GPUs, iOS, Android, and WebGPU browsers."
+    },
+    {
+      "slug": "whisper-cpp",
+      "name": "whisper.cpp",
+      "architectures": [
+        "CUDA",
+        "ROCm",
+        "Vulkan",
+        "Metal",
+        "CoreML",
+        "CPU"
+      ],
+      "formats": [
+        "GGML"
+      ],
+      "setup_notes": "Lightweight C/C++ Whisper ASR engine with CoreML, Vulkan, CUDA, and CPU support."
+    },
+    {
+      "slug": "piper-tts",
+      "name": "Piper TTS",
+      "architectures": [
+        "CPU",
+        "CUDA"
+      ],
+      "formats": [
+        "ONNX"
+      ],
+      "setup_notes": "Fast, ultra-low-resource local neural TTS running real-time on Raspberry Pi 5 CPU."
+    },
+    {
+      "slug": "tei-rag-stack",
+      "name": "Text Embeddings Inference / Qdrant / FAISS / sqlite-vec",
+      "architectures": [
+        "CUDA",
+        "ROCm",
+        "CPU"
+      ],
+      "formats": [
+        "SAFETENSORS",
+        "ONNX",
+        "GGUF"
+      ],
+      "setup_notes": "Local RAG embedding, reranking, and vector database stack (TEI, sentence-transformers, FAISS, Qdrant, Chroma, LanceDB, sqlite-vec, pgvector)."
+    },
+    {
+      "slug": "strata-exl3",
+      "name": "Strata EXL3 Fork",
+      "repo_url": null,
+      "architectures": [
+        "ROCm"
+      ],
+      "formats": [
+        "EXL3"
+      ],
+      "setup_notes": "Community Strata fork adapted to run EXL3 quantized MoE packs on AMD RDNA 3 (RX 7900 XTX / XT)."
+    },
+    {
+      "slug": "extended-strata-moe",
+      "name": "extended-strata-moe",
+      "repo_url": null,
+      "architectures": [
+        "CUDA",
+        "ROCm"
+      ],
+      "formats": [
+        "GGUF"
+      ],
+      "setup_notes": "Early-stage fork generalizing Strata async GPU/CPU expert tiering across standard llama.cpp-supported MoE architectures."
+    },
+    {
+      "slug": "basalt",
+      "name": "Basalt",
+      "repo_url": "https://github.com/Ex3c4Def/basalt_ada",
+      "architectures": [
+        "CUDA"
+      ],
+      "formats": [
+        "NVFP4",
+        "BASALT"
+      ],
+      "setup_notes": "NVIDIA Blackwell-only (sm_120 RTX 50-series) 3-tier VRAM/RAM/NVMe engine using native 4-bit Tensor Cores and TMA. Requires CUDA 13 + R580+ drivers."
+    },
+    {
+      "slug": "ninfer",
+      "name": "NInfer",
+      "repo_url": "https://github.com/Neroued/ninfer",
+      "architectures": [
+        "CUDA"
+      ],
+      "formats": [
+        "NVFP4",
+        "NINFER"
+      ],
+      "setup_notes": "From-scratch C++20/CUDA 13.4 engine for NVIDIA Blackwell only (RTX 5090 sm_120a & DGX Spark sm_121a). Zero Python overhead, self-contained .ninfer NVFP4 packs, MTP/DFlash2 speculative decoding, host RAM MoE offload, and RDMA TP2/EP2 across dual Sparks."
+    },
+    {
+      "slug": "lapilli",
+      "name": "Lapilli (V100)",
+      "repo_url": "https://github.com/chris83-dev/lapilli-v100",
+      "architectures": [
+        "CUDA"
+      ],
+      "formats": [
+        "BASALT",
+        "GGUF"
+      ],
+      "setup_notes": "Dedicated NVIDIA Volta (sm_70 Tesla V100 16/32 GB) port of Basalt. Uses custom K-quant & software-dequantized .basalt packs with --mmap-experts and --resident-experts to stream 100B+ MoEs across V100s, RAM, and NVMe."
+    },
+    {
+      "slug": "vllm-radiance",
+      "name": "vllm-radiance",
+      "repo_url": "https://github.com/magiccodingman/vllm-radiance",
+      "architectures": [
+        "ROCm"
+      ],
+      "formats": [
+        "MXFP4",
+        "FP8",
+        "SAFETENSORS"
+      ],
+      "setup_notes": "Maintained Linux RDNA 4 (gfx1201) vLLM fork bundling AMD AITER kernels and libr4d patches for Quark MXFP4 MoE execution and FP8 KV caching."
+    },
+    {
+      "slug": "fiddler",
+      "name": "Fiddler",
+      "repo_url": "https://github.com/efeslab/fiddler",
+      "architectures": [
+        "CUDA",
+        "CPU"
+      ],
+      "formats": [
+        "SAFETENSORS",
+        "GGUF"
+      ],
+      "setup_notes": "Computes uncached MoE expert activations directly on CPU instead of copying weights over PCIe to NVIDIA GPU."
+    },
+    {
+      "slug": "moe-infinity",
+      "name": "MoE-Infinity",
+      "repo_url": "https://github.com/EfficientMoE/MoE-Infinity",
+      "architectures": [
+        "CUDA",
+        "CPU"
+      ],
+      "formats": [
+        "SAFETENSORS"
+      ],
+      "setup_notes": "Activation-aware NVIDIA CUDA MoE offloading library that traces expert patterns and prefetches from host RAM or NVMe SSD."
+    },
+    {
+      "slug": "bmoe",
+      "name": "bigmoeonedge (bmoe)",
+      "repo_url": null,
+      "architectures": [
+        "CUDA",
+        "Android"
+      ],
+      "formats": [
+        "GGUF",
+        "INT4"
+      ],
+      "setup_notes": "Squeezes large MoE models onto constrained 12 GB smartphones and 24 GB desktops."
+    },
+    {
+      "slug": "colibri",
+      "name": "Colibri",
+      "repo_url": "https://github.com/JustVugg/colibri",
+      "architectures": [
+        "CPU"
+      ],
+      "formats": [
+        "GGUF"
+      ],
+      "setup_notes": "Zero-dependency pure C engine streaming MoE experts directly from NVMe SSD when VRAM and system RAM are limited."
+    },
+    {
+      "slug": "powerinfer-2",
+      "name": "PowerInfer / PowerInfer-2",
+      "repo_url": "https://arxiv.org/abs/2406.06282",
+      "architectures": [
+        "CUDA",
+        "CPU",
+        "NPU"
+      ],
+      "formats": [
+        "GGUF"
+      ],
+      "setup_notes": "Splits hot and cold neurons/experts by activation locality across GPU, CPU, and mobile NPUs to minimize PCIe/memory bottlenecks."
+    },
+    {
+      "slug": "splash-omlx",
+      "name": "Splash / mlx-serve / oMLX (Apple Silicon NVMe)",
+      "repo_url": "https://github.com/incoai/splash",
+      "architectures": [
+        "Metal"
+      ],
+      "formats": [
+        "MLX"
+      ],
+      "setup_notes": "macOS Apple Silicon engines streaming n-gram tables and cold MoE expert caches directly from NVMe SSD to run 100B+ models on 32–36 GB Macs."
+    },
+    {
+      "slug": "llama-swap",
+      "name": "llama-swap",
+      "repo_url": "https://github.com/mostlygeek/llama-swap",
+      "architectures": [
+        "CUDA",
+        "ROCm",
+        "Vulkan",
+        "Metal",
+        "CPU"
+      ],
+      "formats": [
+        "GGUF",
+        "EXL3",
+        "safetensors",
+        "strata",
+        "rad"
+      ],
+      "setup_notes": "Lightweight OpenAI-compatible proxy that dynamically swaps and evicts LLMs, image (stable-diffusion.cpp), and audio models across multiple backends on one port."
+    },
+    {
+      "slug": "switchyard",
+      "name": "Switchyard (NVIDIA NeMo)",
+      "repo_url": "https://github.com/NVIDIA-NeMo/Switchyard",
+      "architectures": [
+        "CUDA",
+        "ROCm",
+        "Metal",
+        "CPU"
+      ],
+      "formats": [
+        "OpenAI",
+        "Anthropic"
+      ],
+      "setup_notes": "Rust-based embeddable LLM routing proxy (libsy) with agent-aware routing across small local models, large local models, and cloud fallbacks plus OpenAI/Anthropic protocol translation."
+    },
+    {
+      "slug": "bifrost",
+      "name": "Bifrost",
+      "repo_url": "https://github.com/maximhq/bifrost",
+      "architectures": [
+        "CUDA",
+        "ROCm",
+        "Metal",
+        "CPU"
+      ],
+      "formats": [
+        "OpenAI",
+        "Anthropic"
+      ],
+      "setup_notes": "High-speed Go LLM gateway and multi-provider router with ultra-low proxy overhead for local and remote endpoints."
+    },
+    {
+      "slug": "litellm",
+      "name": "LiteLLM Proxy",
+      "repo_url": "https://github.com/BerriAI/litellm",
+      "architectures": [
+        "CUDA",
+        "ROCm",
+        "Metal",
+        "CPU"
+      ],
+      "formats": [
+        "OpenAI",
+        "Anthropic"
+      ],
+      "setup_notes": "Self-hosted Python LLM router/proxy supporting session_affinity KV-cache routing, least-busy load balancing, failover, and unified OpenAI APIs."
+    },
+    {
+      "slug": "stable-diffusion-cpp",
+      "name": "stable-diffusion.cpp",
+      "repo_url": "https://github.com/leejet/stable-diffusion.cpp",
+      "architectures": [
+        "CUDA",
+        "ROCm",
+        "Vulkan",
+        "Metal",
+        "CPU"
+      ],
+      "formats": [
+        "GGUF",
+        "safetensors"
+      ],
+      "setup_notes": "Zero-dependency C++ headless image and video diffusion engine (FLUX, SD3.5, Z-Image, Wan/LTX GGUFs); pairs cleanly with llama-swap + Open WebUI."
+    },
+    {
+      "slug": "audio-cpp",
+      "name": "audio.cpp / speech.cpp",
+      "repo_url": "https://github.com/ggml-org/whisper.cpp",
+      "architectures": [
+        "CUDA",
+        "ROCm",
+        "Vulkan",
+        "Metal",
+        "CPU"
+      ],
+      "formats": [
+        "GGUF",
+        "ONNX"
+      ],
+      "setup_notes": "Lightweight C++ local speech-to-text and TTS backends for low-latency voice pipelines over Tailscale or Open WebUI."
+    },
+    {
+      "slug": "pi-agent",
+      "name": "Pi Agent (pi.dev / oh-my-pi)",
+      "repo_url": "https://docs.pi.dev",
+      "architectures": [
+        "CUDA",
+        "ROCm",
+        "Metal",
+        "CPU"
+      ],
+      "formats": [
+        "OpenAI",
+        "Anthropic"
+      ],
+      "setup_notes": "Ultra-minimal local-first CLI coding harness with tiny system-prompt overhead, preserving maximum context window on local 14B-125B models."
+    },
+    {
+      "slug": "opencode",
+      "name": "OpenCode / OpenCode 2",
+      "repo_url": "https://github.com/opencode-ai/opencode",
+      "architectures": [
+        "CUDA",
+        "ROCm",
+        "Metal",
+        "CPU"
+      ],
+      "formats": [
+        "OpenAI",
+        "Anthropic"
+      ],
+      "setup_notes": "Open-source TUI/Desktop/Mobile coding agent harness; runs headless in tmux/containers with OpenChamber remote UI. Note: ~10k-token system prompt suits 24B+ local models."
+    },
+    {
+      "slug": "hermes-agent",
+      "name": "Hermes Agent (NousResearch)",
+      "repo_url": "https://hermes-agent.nousresearch.com",
+      "architectures": [
+        "CUDA",
+        "ROCm",
+        "Metal",
+        "CPU"
+      ],
+      "formats": [
+        "OpenAI",
+        "Anthropic"
+      ],
+      "setup_notes": "Always-on multi-channel local agent harness (Desktop, Matrix, Telegram, Discord, Tailscale web app) with memory/RAG; heavier per-prompt token footprint."
+    },
+    {
+      "slug": "deepseek-harness",
+      "name": "DeepSeek Harness (dsh)",
+      "repo_url": "https://github.com/deepseek-ai",
+      "architectures": [
+        "CUDA",
+        "ROCm",
+        "Metal",
+        "CPU"
+      ],
+      "formats": [
+        "OpenAI"
+      ],
+      "setup_notes": "Purpose-built CLI agent harness tuned for DeepSeek and Qwen 3.8 models with clean tool calling and minimal thinking-loop overhead."
+    },
+    {
+      "slug": "codex-cli",
+      "name": "Codex CLI Harness",
+      "repo_url": "https://github.com/openai/codex",
+      "architectures": [
+        "CUDA",
+        "ROCm",
+        "Metal",
+        "CPU"
+      ],
+      "formats": [
+        "OpenAI"
+      ],
+      "setup_notes": "Open-source terminal coding harness widely paired with local Strata + Qwen 3.8 Flash Next and llama.cpp OpenAI-compatible servers."
+    },
+    {
+      "slug": "goose-agent",
+      "name": "Goose (Block)",
+      "repo_url": "https://github.com/block/goose",
+      "architectures": [
+        "CUDA",
+        "ROCm",
+        "Metal",
+        "CPU"
+      ],
+      "formats": [
+        "OpenAI",
+        "MCP"
+      ],
+      "setup_notes": "Open-source CLI and desktop AI agent framework with a compact system prompt and native MCP tool support for local endpoints."
+    },
+    {
+      "slug": "aider",
+      "name": "Aider",
+      "repo_url": "https://github.com/Aider-AI/aider",
+      "architectures": [
+        "CUDA",
+        "ROCm",
+        "Metal",
+        "CPU"
+      ],
+      "formats": [
+        "OpenAI"
+      ],
+      "setup_notes": "Git-native terminal AI pair programmer with repo-map context compression, ideal for local 14B-70B coding models."
+    },
+    {
+      "slug": "cline-roo-kilo",
+      "name": "Cline / Roo Code / Kilo Code",
+      "repo_url": "https://github.com/cline/cline",
+      "architectures": [
+        "CUDA",
+        "ROCm",
+        "Metal",
+        "CPU"
+      ],
+      "formats": [
+        "OpenAI",
+        "MCP"
+      ],
+      "setup_notes": "VS Code IDE coding agent extensions supporting local OpenAI-compatible servers (llama.cpp, Strata, Radiance, llama-swap)."
+    },
+    {
+      "slug": "openclaw",
+      "name": "OpenClaw",
+      "repo_url": "https://github.com/openclaw/openclaw",
+      "architectures": [
+        "CUDA",
+        "ROCm",
+        "Metal",
+        "CPU"
+      ],
+      "formats": [
+        "OpenAI",
+        "MCP"
+      ],
+      "setup_notes": "Multi-channel local agent harness frequently paired with Discord, Tailscale, and local OpenAI-compatible inference servers."
+    },
+    {
+      "slug": "open-terminal",
+      "name": "Open WebUI + Open Terminal",
+      "repo_url": "https://github.com/open-webui/open-webui",
+      "architectures": [
+        "CUDA",
+        "ROCm",
+        "Metal",
+        "CPU"
+      ],
+      "formats": [
+        "OpenAI",
+        "MCP"
+      ],
+      "setup_notes": "Sandboxed shell companion container for Open WebUI letting local models ls/grep/read targeted sections of 500+ page PDFs instead of lossy RAG embeddings."
+    },
+    {
+      "slug": "detta",
+      "name": "Detta (Fermion Research)",
+      "repo_url": "https://www.fermionresearch.com/research/neutrino-2/",
+      "supported_backends": [
+        "CUDA",
+        "Metal",
+        "CPU"
+      ],
+      "supported_formats": [
+        "DETTA",
+        "COMPRESSED"
+      ],
+      "notes": "Fermion Research ultra-compressed looped-reasoning inference runtime (runs Neutrino-2 26.4B in 4.8 GiB).",
+      "updated_at": "2026-12-24"
+    },
+    {
+      "slug": "wici",
+      "name": "WICI",
+      "architectures": [
+        "CUDA",
+        "ROCm",
+        "Vulkan"
+      ],
+      "formats": [
+        "GGUF",
+        "FP8"
+      ],
+      "setup_notes": "Community hybrid VRAM/RAM offload runtime for mixed consumer GPUs; CUDA multi-card on NVIDIA and Vulkan/HIP pooling."
+    },
+    {
+      "slug": "pulsar",
+      "name": "Pulsar",
+      "architectures": [
+        "CUDA",
+        "Vulkan"
+      ],
+      "formats": [
+        "GGUF",
+        "MXFP4",
+        "FP8"
+      ],
+      "setup_notes": "Community high-throughput inference runtime with hybrid CPU+GPU expert offload and multi-GPU CUDA/Vulkan serving."
+    },
+    {
+      "slug": "dwarfstar-4",
+      "name": "DwarfStar-4 (DS4)",
+      "repo_url": "https://github.com/antirez/ds4",
+      "architectures": [
+        "CUDA",
+        "ROCm",
+        "Vulkan"
+      ],
+      "formats": [
+        "GGUF",
+        "Q2_K",
+        "Q4_K_M",
+        "IQ2_XXS",
+        "MXFP4"
+      ],
+      "setup_notes": "Community hybrid SSD/VRAM/RAM expert-streaming engine for DeepSeek V4/V4.1, GLM-5.x and Qwen 3.8 Flash Next; multi-CUDA serving."
+    }
+  ],
+  "model_variants": [
+    {
+      "slug": "qwen-3-30b-a3b-standard",
+      "name": "Qwen 3 30B-A3B (standard)",
+      "family": "Qwen 3",
+      "publisher": "Qwen",
+      "parameters": "30B-A3B",
+      "quantization": "standard",
+      "formats": [
+        "safetensors"
+      ],
+      "abliterated": false,
+      "hub": "Qwen"
+    },
+    {
+      "slug": "qwen-3-30b-a3b-iq3-s",
+      "name": "Qwen 3 30B-A3B IQ3_S",
+      "family": "Qwen 3",
+      "publisher": "Qwen",
+      "parameters": "30B-A3B",
+      "quantization": "IQ3_S",
+      "formats": [
+        "GGUF"
+      ],
+      "abliterated": false,
+      "hub": "unsloth"
+    },
+    {
+      "slug": "qwen-3-30b-a3b-q4-k-m",
+      "name": "Qwen 3 30B-A3B Q4_K_M",
+      "family": "Qwen 3",
+      "publisher": "Qwen",
+      "parameters": "30B-A3B",
+      "quantization": "Q4_K_M",
+      "formats": [
+        "GGUF"
+      ],
+      "abliterated": false,
+      "hub": "unsloth"
+    },
+    {
+      "slug": "qwen-3-30b-a3b-iq4-xs",
+      "name": "Qwen 3 30B-A3B IQ4_XS",
+      "family": "Qwen 3",
+      "publisher": "Qwen",
+      "parameters": "30B-A3B",
+      "quantization": "IQ4_XS",
+      "formats": [
+        "GGUF"
+      ],
+      "abliterated": false,
+      "hub": "unsloth"
+    },
+    {
+      "slug": "qwen-3-8-flash-next-standard",
+      "name": "Qwen 3.8 Flash Next 125B-A10B (standard)",
+      "family": "Qwen 3.8 Flash Next",
+      "publisher": "Qwen",
+      "parameters": "125B-A10B",
+      "quantization": "standard",
+      "formats": [
+        "safetensors"
+      ],
+      "abliterated": false,
+      "hub": "Qwen",
+      "weight_size_gib": 232
+    },
+    {
+      "slug": "qwen-3-8-flash-next-iq3-s",
+      "name": "Qwen 3.8 Flash Next 125B-A10B IQ3_S",
+      "family": "Qwen 3.8 Flash Next",
+      "publisher": "Qwen",
+      "parameters": "125B-A10B",
+      "quantization": "IQ3_S",
+      "formats": [
+        "GGUF"
+      ],
+      "abliterated": false,
+      "hub": "unsloth",
+      "weight_size_gib": 56,
+      "recommended_engine_slug": "strata"
+    },
+    {
+      "slug": "qwen-3-8-flash-next-q4-k-m",
+      "name": "Qwen 3.8 Flash Next 125B-A10B Q4_K_M",
+      "family": "Qwen 3.8 Flash Next",
+      "publisher": "Qwen",
+      "parameters": "125B-A10B",
+      "quantization": "Q4_K_M",
+      "formats": [
+        "GGUF"
+      ],
+      "abliterated": false,
+      "hub": "unsloth",
+      "weight_size_gib": 72,
+      "recommended_engine_slug": "strata"
+    },
+    {
+      "slug": "qwen-3-8-flash-next-iq4-xs",
+      "name": "Qwen 3.8 Flash Next 125B-A10B IQ4_XS",
+      "family": "Qwen 3.8 Flash Next",
+      "publisher": "Qwen",
+      "parameters": "125B-A10B",
+      "quantization": "IQ4_XS",
+      "formats": [
+        "GGUF"
+      ],
+      "abliterated": false,
+      "hub": "unsloth",
+      "weight_size_gib": 68,
+      "recommended_engine_slug": "strata"
+    },
+    {
+      "slug": "gemma-4-12b-q4-k-m",
+      "name": "Gemma 4 12B Q4_K_M",
+      "family": "Gemma 4 12B",
+      "publisher": "google",
+      "parameters": "12B",
+      "quantization": "Q4_K_M",
+      "formats": [
+        "GGUF"
+      ],
+      "abliterated": false,
+      "hub": "unsloth"
+    },
+    {
+      "slug": "gemma-4-12b-nvfp4",
+      "name": "Gemma 4 12B NVFP4",
+      "family": "Gemma 4 12B",
+      "publisher": "google",
+      "parameters": "12B",
+      "quantization": "NVFP4",
+      "formats": [
+        "compressed-tensors"
+      ],
+      "abliterated": false,
+      "hub": "unsloth"
+    },
+    {
+      "slug": "gemma-4-26b-a4b-q4-k-m",
+      "name": "Gemma 4 26B-A4B Q4_K_M",
+      "family": "Gemma 4 26B-A4B",
+      "publisher": "google",
+      "parameters": "26B-A4B",
+      "quantization": "Q4_K_M",
+      "formats": [
+        "GGUF"
+      ],
+      "abliterated": false,
+      "hub": "unsloth"
+    },
+    {
+      "slug": "gemma-4-26b-a4b-nvfp4",
+      "name": "Gemma 4 26B-A4B NVFP4",
+      "family": "Gemma 4 26B-A4B",
+      "publisher": "google",
+      "parameters": "26B-A4B",
+      "quantization": "NVFP4",
+      "formats": [
+        "compressed-tensors"
+      ],
+      "abliterated": false,
+      "hub": "unsloth"
+    },
+    {
+      "slug": "gemma-4-12b-qat",
+      "name": "Gemma 4 12B QAT",
+      "family": "Gemma 4 12B",
+      "publisher": "google",
+      "parameters": "12B",
+      "quantization": "QAT",
+      "formats": [
+        "compressed-tensors"
+      ],
+      "abliterated": false,
+      "hub": "google"
+    },
+    {
+      "slug": "mistral-5-nano-iq8r",
+      "name": "Mistral 5 Nano IQ8R",
+      "family": "Mistral 5 Nano",
+      "publisher": "mistralai",
+      "parameters": "Nano",
+      "quantization": "IQ8R",
+      "formats": [
+        "GGUF"
+      ],
+      "abliterated": false,
+      "hub": "unsloth"
+    },
+    {
+      "slug": "mistral-5-nano-mxfp4",
+      "name": "Mistral 5 Nano MXFP4",
+      "family": "Mistral 5 Nano",
+      "publisher": "mistralai",
+      "parameters": "Nano",
+      "quantization": "MXFP4",
+      "formats": [
+        "compressed-tensors"
+      ],
+      "abliterated": false,
+      "hub": "mistralai"
+    },
+    {
+      "slug": "nemochonk-95b-a7b-iq8r",
+      "name": "NemoChonk 95B-A7B IQ8R",
+      "family": "NemoChonk 95B-A7B",
+      "publisher": "mistralai",
+      "parameters": "95B-A7B",
+      "quantization": "IQ8R",
+      "formats": [
+        "GGUF"
+      ],
+      "abliterated": false,
+      "hub": "unsloth"
+    },
+    {
+      "slug": "nemochonk-95b-a7b-mxfp4",
+      "name": "NemoChonk 95B-A7B MXFP4",
+      "family": "NemoChonk 95B-A7B",
+      "publisher": "mistralai",
+      "parameters": "95B-A7B",
+      "quantization": "MXFP4",
+      "formats": [
+        "compressed-tensors"
+      ],
+      "abliterated": false,
+      "hub": "mistralai"
+    },
+    {
+      "slug": "deepseek-r1-distill-qwen-14b",
+      "name": "DeepSeek R1 Distill Qwen 14B",
+      "family": "DeepSeek R1 distillations",
+      "publisher": "deepseek-ai",
+      "parameters": "14B",
+      "quantization": "standard",
+      "formats": [
+        "safetensors"
+      ],
+      "abliterated": false,
+      "hub": "deepseek-ai"
+    },
+    {
+      "slug": "deepseek-r1-distill-llama-8b",
+      "name": "DeepSeek R1 Distill Llama 8B",
+      "family": "DeepSeek R1 distillations",
+      "publisher": "deepseek-ai",
+      "parameters": "8B",
+      "quantization": "standard",
+      "formats": [
+        "safetensors"
+      ],
+      "abliterated": false,
+      "hub": "deepseek-ai"
+    },
+    {
+      "slug": "deepseek-r1-distill-llama-70b",
+      "name": "DeepSeek R1 Distill Llama 70B",
+      "family": "DeepSeek R1 distillations",
+      "publisher": "deepseek-ai",
+      "parameters": "70B",
+      "quantization": "standard",
+      "formats": [
+        "safetensors"
+      ],
+      "abliterated": false,
+      "hub": "deepseek-ai"
+    },
+    {
+      "slug": "deepseek-v3-distill-qwen-14b",
+      "name": "DeepSeek V3 Distill Qwen 14B",
+      "family": "DeepSeek V3 distillations",
+      "publisher": "deepseek-ai",
+      "parameters": "14B",
+      "quantization": "standard",
+      "formats": [
+        "safetensors"
+      ],
+      "abliterated": false,
+      "hub": "deepseek-ai"
+    },
+    {
+      "slug": "deepseek-v3-distill-llama-70b",
+      "name": "DeepSeek V3 Distill Llama 70B",
+      "family": "DeepSeek V3 distillations",
+      "publisher": "deepseek-ai",
+      "parameters": "70B",
+      "quantization": "standard",
+      "formats": [
+        "safetensors"
+      ],
+      "abliterated": false,
+      "hub": "deepseek-ai"
+    },
+    {
+      "slug": "qwen-3-14b-standard",
+      "name": "Qwen 3 14B (standard)",
+      "family": "Qwen 3 14B",
+      "publisher": "Qwen",
+      "parameters": "14B",
+      "quantization": "standard",
+      "formats": [
+        "safetensors"
+      ],
+      "abliterated": false,
+      "hub": "Qwen"
+    },
+    {
+      "slug": "qwen-3-14b-abliterated",
+      "name": "Qwen 3 14B (abliterated)",
+      "family": "Qwen 3 14B",
+      "publisher": "Qwen",
+      "parameters": "14B",
+      "quantization": "standard",
+      "formats": [
+        "safetensors"
+      ],
+      "abliterated": true,
+      "hub": "huihui-ai"
+    },
+    {
+      "slug": "llama-3-3-70b-standard",
+      "name": "Llama 3.3 70B (standard)",
+      "family": "Llama 3.3 70B",
+      "publisher": "meta",
+      "parameters": "70B",
+      "quantization": "standard",
+      "formats": [
+        "safetensors"
+      ],
+      "abliterated": false,
+      "hub": "unsloth"
+    },
+    {
+      "slug": "llama-3-3-70b-abliterated",
+      "name": "Llama 3.3 70B (abliterated)",
+      "family": "Llama 3.3 70B",
+      "publisher": "meta",
+      "parameters": "70B",
+      "quantization": "standard",
+      "formats": [
+        "safetensors"
+      ],
+      "abliterated": true,
+      "hub": "huihui-ai"
+    },
+    {
+      "slug": "mistral-small-24b-standard",
+      "name": "Mistral Small 24B (standard)",
+      "family": "Mistral Small 24B",
+      "publisher": "mistralai",
+      "parameters": "24B",
+      "quantization": "standard",
+      "formats": [
+        "safetensors"
+      ],
+      "abliterated": false,
+      "hub": "mistralai"
+    },
+    {
+      "slug": "mistral-small-24b-abliterated",
+      "name": "Mistral Small 24B (abliterated)",
+      "family": "Mistral Small 24B",
+      "publisher": "mistralai",
+      "parameters": "24B",
+      "quantization": "standard",
+      "formats": [
+        "safetensors"
+      ],
+      "abliterated": true,
+      "hub": "huihui-ai"
+    },
+    {
+      "slug": "deepseek-v3-671b-a37b-iq2-xxs",
+      "name": "DeepSeek V3 671B-A37B IQ2_XXS",
+      "family": "DeepSeek V3",
+      "publisher": "deepseek-ai",
+      "parameters": "671B-A37B",
+      "quantization": "IQ2_XXS",
+      "formats": [
+        "GGUF"
+      ],
+      "abliterated": false,
+      "hub": "unsloth",
+      "max_context": 131072,
+      "weight_size_gib": 210,
+      "recommended_engine_slug": "ik-llama-cpp"
+    },
+    {
+      "slug": "deepseek-v3-671b-a37b-q4-k-m",
+      "name": "DeepSeek V3 671B-A37B Q4_K_M",
+      "family": "DeepSeek V3",
+      "publisher": "deepseek-ai",
+      "parameters": "671B-A37B",
+      "quantization": "Q4_K_M",
+      "formats": [
+        "GGUF"
+      ],
+      "abliterated": false,
+      "hub": "unsloth",
+      "max_context": 131072,
+      "weight_size_gib": 377,
+      "recommended_engine_slug": "ik-llama-cpp"
+    },
+    {
+      "slug": "deepseek-r1-671b-a37b-iq2-xs",
+      "name": "DeepSeek R1 671B-A37B IQ2_XS",
+      "family": "DeepSeek R1",
+      "publisher": "deepseek-ai",
+      "parameters": "671B-A37B",
+      "quantization": "IQ2_XS",
+      "formats": [
+        "GGUF"
+      ],
+      "abliterated": false,
+      "hub": "unsloth",
+      "max_context": 131072,
+      "weight_size_gib": 230,
+      "recommended_engine_slug": "ik-llama-cpp"
+    },
+    {
+      "slug": "kimi-k2-1t-a32b-iq2-xxs",
+      "name": "Moonshot Kimi K2 1T-A32B MoE IQ2_XXS",
+      "family": "Kimi",
+      "publisher": "moonshotai",
+      "parameters": "1000B-A32B",
+      "quantization": "IQ2_XXS",
+      "formats": [
+        "GGUF"
+      ],
+      "abliterated": false,
+      "hub": "unsloth",
+      "max_context": 131072,
+      "weight_size_gib": 315,
+      "recommended_engine_slug": "ik-llama-cpp"
+    },
+    {
+      "slug": "kimi-k2-1t-a32b-q4-k-m",
+      "name": "Moonshot Kimi K2 1T-A32B MoE Q4_K_M",
+      "family": "Kimi",
+      "publisher": "moonshotai",
+      "parameters": "1000B-A32B",
+      "quantization": "Q4_K_M",
+      "formats": [
+        "GGUF"
+      ],
+      "abliterated": false,
+      "hub": "unsloth",
+      "max_context": 131072,
+      "weight_size_gib": 560,
+      "recommended_engine_slug": "ik-llama-cpp"
+    },
+    {
+      "slug": "kimi-vl-a3b-q4-k-m",
+      "name": "Moonshot Kimi-VL-A3B 16B-A3B Q4_K_M",
+      "family": "Kimi",
+      "publisher": "moonshotai",
+      "parameters": "16B-A3B",
+      "quantization": "Q4_K_M",
+      "formats": [
+        "GGUF"
+      ],
+      "abliterated": false,
+      "hub": "moonshotai",
+      "max_context": 131072,
+      "weight_size_gib": 9.8,
+      "recommended_engine_slug": "llama-cpp"
+    },
+    {
+      "slug": "muse-12b-q4-k-m",
+      "name": "Muse 12B (Creative/RP Studio) Q4_K_M",
+      "family": "Muse",
+      "publisher": "community",
+      "parameters": "12B",
+      "quantization": "Q4_K_M",
+      "formats": [
+        "GGUF"
+      ],
+      "abliterated": false,
+      "hub": "bartowski",
+      "max_context": 32768,
+      "weight_size_gib": 7.5,
+      "recommended_engine_slug": "llama-cpp"
+    },
+    {
+      "slug": "glm-4-5-air-106b-a12b-q4-k-m",
+      "name": "Zhipu GLM-4.5-Air 106B-A12B MoE Q4_K_M",
+      "family": "GLM-4.5",
+      "publisher": "zai-org",
+      "parameters": "106B-A12B",
+      "quantization": "Q4_K_M",
+      "formats": [
+        "GGUF"
+      ],
+      "abliterated": false,
+      "hub": "unsloth",
+      "max_context": 131072,
+      "weight_size_gib": 64,
+      "recommended_engine_slug": "ik-llama-cpp"
+    },
+    {
+      "slug": "phi-4-14b-q4-k-m",
+      "name": "Microsoft Phi-4 14B Q4_K_M",
+      "family": "Phi-4",
+      "publisher": "microsoft",
+      "parameters": "14B",
+      "quantization": "Q4_K_M",
+      "formats": [
+        "GGUF"
+      ],
+      "abliterated": false,
+      "hub": "bartowski",
+      "max_context": 16384,
+      "weight_size_gib": 8.6,
+      "recommended_engine_slug": "llama-cpp"
+    },
+    {
+      "slug": "phi-4-mini-3-8b-q4-k-m",
+      "name": "Microsoft Phi-4-Mini 3.8B SLM Q4_K_M",
+      "family": "Phi-4",
+      "publisher": "microsoft",
+      "parameters": "3.8B",
+      "quantization": "Q4_K_M",
+      "formats": [
+        "GGUF"
+      ],
+      "abliterated": false,
+      "hub": "bartowski",
+      "max_context": 131072,
+      "weight_size_gib": 2.4,
+      "recommended_engine_slug": "llama-cpp"
+    },
+    {
+      "slug": "granite-3-3-8b-q4-k-m",
+      "name": "IBM Granite 3.3 8B Q4_K_M",
+      "family": "Granite",
+      "publisher": "ibm-granite",
+      "parameters": "8B",
+      "quantization": "Q4_K_M",
+      "formats": [
+        "GGUF"
+      ],
+      "abliterated": false,
+      "hub": "bartowski",
+      "max_context": 131072,
+      "weight_size_gib": 4.9,
+      "recommended_engine_slug": "llama-cpp"
+    },
+    {
+      "slug": "nous-hermes-3-8b-q4-k-m",
+      "name": "Nous Research Hermes 3 8B Q4_K_M",
+      "family": "Hermes",
+      "publisher": "NousResearch",
+      "parameters": "8B",
+      "quantization": "Q4_K_M",
+      "formats": [
+        "GGUF"
+      ],
+      "abliterated": false,
+      "hub": "bartowski",
+      "max_context": 131072,
+      "weight_size_gib": 4.9,
+      "recommended_engine_slug": "llama-cpp"
+    },
+    {
+      "slug": "liquid-lfm2-1-2b-q4-k-m",
+      "name": "Liquid AI LFM2 1.2B Edge SLM Q4_K_M",
+      "family": "LFM2",
+      "publisher": "LiquidAI",
+      "parameters": "1.2B",
+      "quantization": "Q4_K_M",
+      "formats": [
+        "GGUF"
+      ],
+      "abliterated": false,
+      "hub": "LiquidAI",
+      "max_context": 32768,
+      "weight_size_gib": 0.8,
+      "recommended_engine_slug": "llama-cpp"
+    },
+    {
+      "slug": "kokoro-82m-tts",
+      "name": "Kokoro 82M TTS (Ultra-Fast Speech SLM)",
+      "family": "Kokoro TTS",
+      "publisher": "hexgrad",
+      "parameters": "0.082B",
+      "quantization": "FP16",
+      "formats": [
+        "ONNX",
+        "SAFETENSORS"
+      ],
+      "abliterated": false,
+      "hub": "hexgrad",
+      "max_context": 4096,
+      "weight_size_gib": 0.35,
+      "recommended_engine_slug": "faster-whisper-speaches",
+      "tags": [
+        "tts",
+        "audio",
+        "slm"
+      ]
+    },
+    {
+      "slug": "orpheus-3b-tts-q4-k-m",
+      "name": "Canopy Orpheus 3B Expressive TTS Q4_K_M",
+      "family": "Orpheus TTS",
+      "publisher": "canopylabs",
+      "parameters": "3B",
+      "quantization": "Q4_K_M",
+      "formats": [
+        "GGUF"
+      ],
+      "abliterated": false,
+      "hub": "canopylabs",
+      "max_context": 8192,
+      "weight_size_gib": 2.1,
+      "recommended_engine_slug": "llama-cpp",
+      "tags": [
+        "tts",
+        "audio",
+        "slm"
+      ]
+    },
+    {
+      "slug": "chatterbox-tts-0-5b",
+      "name": "Resemble Chatterbox 0.5B Voice-Clone TTS",
+      "family": "Chatterbox TTS",
+      "publisher": "ResembleAI",
+      "parameters": "0.5B",
+      "quantization": "FP16",
+      "formats": [
+        "SAFETENSORS"
+      ],
+      "abliterated": false,
+      "hub": "ResembleAI",
+      "max_context": 4096,
+      "weight_size_gib": 1.5,
+      "recommended_engine_slug": "comfyui",
+      "tags": [
+        "tts",
+        "audio",
+        "voice-clone",
+        "slm"
+      ]
+    },
+    {
+      "slug": "whisper-large-v3-turbo-int8",
+      "name": "OpenAI Whisper Large-v3-Turbo ASR (INT8)",
+      "family": "Whisper ASR",
+      "publisher": "openai",
+      "parameters": "0.8B",
+      "quantization": "INT8",
+      "formats": [
+        "CTranslate2",
+        "GGUF"
+      ],
+      "abliterated": false,
+      "hub": "openai",
+      "max_context": 4096,
+      "weight_size_gib": 0.9,
+      "recommended_engine_slug": "faster-whisper-speaches",
+      "tags": [
+        "asr",
+        "stt",
+        "audio",
+        "slm"
+      ]
+    },
+    {
+      "slug": "flux-1-dev-gguf-q4-k-s",
+      "name": "Black Forest Labs FLUX.1-dev Image Gen (Q4_K_S GGUF)",
+      "family": "FLUX.1",
+      "publisher": "black-forest-labs",
+      "parameters": "12B",
+      "quantization": "Q4_K_S",
+      "formats": [
+        "GGUF"
+      ],
+      "abliterated": false,
+      "hub": "city96",
+      "max_context": 4096,
+      "weight_size_gib": 6.8,
+      "recommended_engine_slug": "comfyui",
+      "tags": [
+        "image-gen",
+        "diffusion",
+        "comfyui"
+      ]
+    },
+    {
+      "slug": "flux-1-dev-fp8",
+      "name": "Black Forest Labs FLUX.1-dev Image Gen (FP8)",
+      "family": "FLUX.1",
+      "publisher": "black-forest-labs",
+      "parameters": "12B",
+      "quantization": "FP8",
+      "formats": [
+        "SAFETENSORS"
+      ],
+      "abliterated": false,
+      "hub": "Comfy-Org",
+      "max_context": 4096,
+      "weight_size_gib": 11.9,
+      "recommended_engine_slug": "comfyui",
+      "tags": [
+        "image-gen",
+        "diffusion",
+        "comfyui"
+      ]
+    },
+    {
+      "slug": "sdxl-1-0-fp16",
+      "name": "Stability SDXL 1.0 Image Gen (FP16)",
+      "family": "SDXL",
+      "publisher": "stabilityai",
+      "parameters": "3.5B",
+      "quantization": "FP16",
+      "formats": [
+        "SAFETENSORS"
+      ],
+      "abliterated": false,
+      "hub": "stabilityai",
+      "max_context": 4096,
+      "weight_size_gib": 6.5,
+      "recommended_engine_slug": "comfyui",
+      "tags": [
+        "image-gen",
+        "diffusion",
+        "comfyui"
+      ]
+    },
+    {
+      "slug": "wan-2-1-14b-video-q4-k-m",
+      "name": "Alibaba Wan 2.1 14B Video Gen (Q4_K_M GGUF)",
+      "family": "Wan Video",
+      "publisher": "Wan-AI",
+      "parameters": "14B",
+      "quantization": "Q4_K_M",
+      "formats": [
+        "GGUF"
+      ],
+      "abliterated": false,
+      "hub": "city96",
+      "max_context": 4096,
+      "weight_size_gib": 9.5,
+      "recommended_engine_slug": "comfyui",
+      "tags": [
+        "video-gen",
+        "diffusion",
+        "comfyui"
+      ]
+    },
+    {
+      "slug": "wan-2-1-1-3b-video-fp16",
+      "name": "Alibaba Wan 2.1 1.3B Lightweight Video Gen (FP16)",
+      "family": "Wan Video",
+      "publisher": "Wan-AI",
+      "parameters": "1.3B",
+      "quantization": "FP16",
+      "formats": [
+        "SAFETENSORS"
+      ],
+      "abliterated": false,
+      "hub": "Wan-AI",
+      "max_context": 4096,
+      "weight_size_gib": 2.8,
+      "recommended_engine_slug": "comfyui",
+      "tags": [
+        "video-gen",
+        "diffusion",
+        "slm",
+        "comfyui"
+      ]
+    },
+    {
+      "slug": "hunyuan-video-13b-q4-k-m",
+      "name": "Tencent HunyuanVideo 13B Video Gen (Q4_K_M GGUF)",
+      "family": "HunyuanVideo",
+      "publisher": "tencent",
+      "parameters": "13B",
+      "quantization": "Q4_K_M",
+      "formats": [
+        "GGUF"
+      ],
+      "abliterated": false,
+      "hub": "city96",
+      "max_context": 4096,
+      "weight_size_gib": 8.5,
+      "recommended_engine_slug": "comfyui",
+      "tags": [
+        "video-gen",
+        "diffusion",
+        "comfyui"
+      ]
+    },
+    {
+      "slug": "ltx-video-2b-fp8",
+      "name": "Lightricks LTX-Video 2B Real-Time Video Gen (FP8)",
+      "family": "LTX-Video",
+      "publisher": "Lightricks",
+      "parameters": "2B",
+      "quantization": "FP8",
+      "formats": [
+        "SAFETENSORS"
+      ],
+      "abliterated": false,
+      "hub": "Lightricks",
+      "max_context": 4096,
+      "weight_size_gib": 2.4,
+      "recommended_engine_slug": "comfyui",
+      "tags": [
+        "video-gen",
+        "slm",
+        "comfyui"
+      ]
+    },
+    {
+      "slug": "hunyuan3d-2-mesh-fp16",
+      "name": "Tencent Hunyuan3D-2 Image-to-3D Mesh (Blender/ComfyUI)",
+      "family": "Hunyuan3D",
+      "publisher": "tencent",
+      "parameters": "2.6B",
+      "quantization": "FP16",
+      "formats": [
+        "SAFETENSORS"
+      ],
+      "abliterated": false,
+      "hub": "tencent",
+      "max_context": 4096,
+      "weight_size_gib": 6.2,
+      "recommended_engine_slug": "blender-ai",
+      "tags": [
+        "3d-gen",
+        "blender",
+        "comfyui"
+      ]
+    },
+    {
+      "slug": "qwen2-5-vl-7b-q4-k-m",
+      "name": "Qwen2.5-VL 7B Vision-Language Q4_K_M",
+      "family": "Qwen2.5-VL",
+      "publisher": "Qwen",
+      "parameters": "7B",
+      "quantization": "Q4_K_M",
+      "formats": [
+        "GGUF"
+      ],
+      "abliterated": false,
+      "hub": "unsloth",
+      "max_context": 32768,
+      "weight_size_gib": 5.2,
+      "recommended_engine_slug": "llama-cpp",
+      "tags": [
+        "vlm",
+        "vision",
+        "multimodal"
+      ]
+    },
+    {
+      "slug": "qwen3-vl-8b-q4-k-m",
+      "name": "Qwen3-VL 8B Vision-Language Q4_K_M",
+      "family": "Qwen3-VL",
+      "publisher": "Qwen",
+      "parameters": "8B",
+      "quantization": "Q4_K_M",
+      "formats": [
+        "GGUF"
+      ],
+      "abliterated": false,
+      "hub": "unsloth",
+      "max_context": 65536,
+      "weight_size_gib": 5.6,
+      "recommended_engine_slug": "llama-cpp",
+      "tags": [
+        "vlm",
+        "vision",
+        "multimodal"
+      ]
+    },
+    {
+      "slug": "minicpm-v-2-6-8b-q4-k-m",
+      "name": "MiniCPM-V 2.6 8B Vision-Language Q4_K_M",
+      "family": "MiniCPM-V",
+      "publisher": "openbmb",
+      "parameters": "8B",
+      "quantization": "Q4_K_M",
+      "formats": [
+        "GGUF"
+      ],
+      "abliterated": false,
+      "hub": "openbmb",
+      "max_context": 32768,
+      "weight_size_gib": 5.1,
+      "recommended_engine_slug": "llama-cpp",
+      "tags": [
+        "vlm",
+        "vision",
+        "ocr"
+      ]
+    },
+    {
+      "slug": "pixtral-12b-q4-k-m",
+      "name": "Mistral Pixtral 12B Vision-Language Q4_K_M",
+      "family": "Pixtral",
+      "publisher": "mistralai",
+      "parameters": "12B",
+      "quantization": "Q4_K_M",
+      "formats": [
+        "GGUF"
+      ],
+      "abliterated": false,
+      "hub": "bartowski",
+      "max_context": 131072,
+      "weight_size_gib": 7.8,
+      "recommended_engine_slug": "llama-cpp",
+      "tags": [
+        "vlm",
+        "vision"
+      ]
+    },
+    {
+      "slug": "smolvlm-2b-fp16",
+      "name": "HuggingFace SmolVLM 2B Edge Vision SLM",
+      "family": "SmolVLM",
+      "publisher": "HuggingFaceTB",
+      "parameters": "2B",
+      "quantization": "FP16",
+      "formats": [
+        "SAFETENSORS",
+        "GGUF"
+      ],
+      "abliterated": false,
+      "hub": "HuggingFaceTB",
+      "max_context": 8192,
+      "weight_size_gib": 4.1,
+      "recommended_engine_slug": "llama-cpp",
+      "tags": [
+        "vlm",
+        "slm",
+        "edge"
+      ]
+    },
+    {
+      "slug": "moondream2-1-9b",
+      "name": "Moondream2 1.9B Edge Vision SLM",
+      "family": "Moondream",
+      "publisher": "vikhyatk",
+      "parameters": "1.9B",
+      "quantization": "FP16",
+      "formats": [
+        "SAFETENSORS",
+        "GGUF"
+      ],
+      "abliterated": false,
+      "hub": "vikhyatk",
+      "max_context": 4096,
+      "weight_size_gib": 3.7,
+      "recommended_engine_slug": "llama-cpp",
+      "tags": [
+        "vlm",
+        "slm",
+        "edge"
+      ]
+    },
+    {
+      "slug": "bge-m3-embed-fp16",
+      "name": "BAAI BGE-M3 Multilingual Embedding (0.57B)",
+      "family": "BGE-M3",
+      "publisher": "BAAI",
+      "parameters": "0.57B",
+      "quantization": "FP16",
+      "formats": [
+        "SAFETENSORS",
+        "ONNX",
+        "GGUF"
+      ],
+      "abliterated": false,
+      "hub": "BAAI",
+      "max_context": 8192,
+      "weight_size_gib": 1.1,
+      "recommended_engine_slug": "tei-rag-stack",
+      "tags": [
+        "embedding",
+        "rag",
+        "slm"
+      ]
+    },
+    {
+      "slug": "bge-reranker-v2-m3",
+      "name": "BAAI BGE-Reranker-v2-M3 (0.57B)",
+      "family": "BGE Reranker",
+      "publisher": "BAAI",
+      "parameters": "0.57B",
+      "quantization": "FP16",
+      "formats": [
+        "SAFETENSORS",
+        "ONNX"
+      ],
+      "abliterated": false,
+      "hub": "BAAI",
+      "max_context": 8192,
+      "weight_size_gib": 1.1,
+      "recommended_engine_slug": "tei-rag-stack",
+      "tags": [
+        "reranker",
+        "rag",
+        "slm"
+      ]
+    },
+    {
+      "slug": "nomic-embed-text-v1-5",
+      "name": "Nomic Embed Text v1.5 (0.14B)",
+      "family": "Nomic Embed",
+      "publisher": "nomic-ai",
+      "parameters": "0.14B",
+      "quantization": "FP16",
+      "formats": [
+        "GGUF",
+        "ONNX"
+      ],
+      "abliterated": false,
+      "hub": "nomic-ai",
+      "max_context": 8192,
+      "weight_size_gib": 0.28,
+      "recommended_engine_slug": "tei-rag-stack",
+      "tags": [
+        "embedding",
+        "rag",
+        "slm"
+      ]
+    },
+    {
+      "slug": "qwen3-embedding-4b-q4-k-m",
+      "name": "Qwen3 Embedding 4B Q4_K_M",
+      "family": "Qwen3 Embedding",
+      "publisher": "Qwen",
+      "parameters": "4B",
+      "quantization": "Q4_K_M",
+      "formats": [
+        "GGUF",
+        "SAFETENSORS"
+      ],
+      "abliterated": false,
+      "hub": "Qwen",
+      "max_context": 32768,
+      "weight_size_gib": 2.5,
+      "recommended_engine_slug": "tei-rag-stack",
+      "tags": [
+        "embedding",
+        "rag"
+      ]
+    },
+    {
+      "slug": "framepack-hunyuan-6gb",
+      "name": "FramePack Progressive Video Gen (6-8 GB VRAM)",
+      "family": "FramePack",
+      "publisher": "lllyasviel",
+      "parameters": "13B",
+      "quantization": "FP8",
+      "formats": [
+        "SAFETENSORS"
+      ],
+      "abliterated": false,
+      "hub": "lllyasviel",
+      "max_context": 4096,
+      "weight_size_gib": 6,
+      "recommended_engine_slug": "comfyui",
+      "tags": [
+        "video-gen",
+        "low-vram",
+        "comfyui"
+      ]
+    },
+    {
+      "slug": "trellis-3d-mesh",
+      "name": "Microsoft TRELLIS Image-to-3D Mesh (Blender/ComfyUI)",
+      "family": "TRELLIS",
+      "publisher": "microsoft",
+      "parameters": "1.2B",
+      "quantization": "FP16",
+      "formats": [
+        "SAFETENSORS"
+      ],
+      "abliterated": false,
+      "hub": "microsoft",
+      "max_context": 4096,
+      "weight_size_gib": 4.8,
+      "recommended_engine_slug": "blender-ai",
+      "tags": [
+        "3d-gen",
+        "blender",
+        "comfyui"
+      ]
+    },
+    {
+      "slug": "llama-4-scout-109b-a17b-q4-k-m",
+      "name": "Meta Llama 4 Scout 109B-A17B MoE Q4_K_M",
+      "family": "Llama 4",
+      "publisher": "meta-llama",
+      "parameters": "109B-A17B",
+      "quantization": "Q4_K_M",
+      "formats": [
+        "GGUF"
+      ],
+      "abliterated": false,
+      "hub": "unsloth",
+      "max_context": 131072,
+      "weight_size_gib": 62,
+      "recommended_engine_slug": "ik-llama-cpp",
+      "tags": [
+        "moe",
+        "vlm"
+      ]
+    },
+    {
+      "slug": "gpt-oss-20b-mxfp4",
+      "name": "OpenAI gpt-oss 20B MoE MXFP4",
+      "family": "gpt-oss",
+      "publisher": "openai",
+      "parameters": "20B-A3.6B",
+      "quantization": "MXFP4",
+      "formats": [
+        "GGUF",
+        "SAFETENSORS"
+      ],
+      "abliterated": false,
+      "hub": "openai",
+      "max_context": 131072,
+      "weight_size_gib": 12.5,
+      "recommended_engine_slug": "llama-cpp",
+      "tags": [
+        "moe",
+        "mxfp4"
+      ]
+    },
+    {
+      "slug": "gpt-oss-120b-mxfp4",
+      "name": "OpenAI gpt-oss 120B MoE MXFP4",
+      "family": "gpt-oss",
+      "publisher": "openai",
+      "parameters": "120B-A5.1B",
+      "quantization": "MXFP4",
+      "formats": [
+        "GGUF",
+        "SAFETENSORS"
+      ],
+      "abliterated": false,
+      "hub": "openai",
+      "max_context": 131072,
+      "weight_size_gib": 63,
+      "recommended_engine_slug": "ik-llama-cpp",
+      "tags": [
+        "moe",
+        "mxfp4"
+      ]
+    },
+    {
+      "slug": "llama-3-3-70b-q4-k-m",
+      "name": "Meta Llama 3.3 70B Instruct Q4_K_M",
+      "family": "Llama 3.3 70B",
+      "publisher": "meta-llama",
+      "parameters": "70B",
+      "quantization": "Q4_K_M",
+      "formats": [
+        "GGUF"
+      ],
+      "abliterated": false,
+      "hub": "bartowski",
+      "max_context": 131072,
+      "weight_size_gib": 39.6,
+      "recommended_engine_slug": "llama-cpp"
+    },
+    {
+      "slug": "deepseek-r1-distill-llama-70b-q4-k-m",
+      "name": "DeepSeek R1 Distill Llama 70B Q4_K_M",
+      "family": "DeepSeek R1 70B",
+      "publisher": "deepseek-ai",
+      "parameters": "70B",
+      "quantization": "Q4_K_M",
+      "formats": [
+        "GGUF"
+      ],
+      "abliterated": false,
+      "hub": "unsloth",
+      "max_context": 131072,
+      "weight_size_gib": 39.6,
+      "recommended_engine_slug": "llama-cpp"
+    },
+    {
+      "slug": "qwen-3-32b-q4-k-m",
+      "name": "Qwen 3 32B Q4_K_M",
+      "family": "Qwen 3 32B",
+      "publisher": "Qwen",
+      "parameters": "32B",
+      "quantization": "Q4_K_M",
+      "formats": [
+        "GGUF"
+      ],
+      "abliterated": false,
+      "hub": "unsloth",
+      "max_context": 131072,
+      "weight_size_gib": 18.5,
+      "recommended_engine_slug": "llama-cpp"
+    },
+    {
+      "slug": "qwen-4-35b-a3b-q4-k-m",
+      "name": "Qwen 4 35B-A3B MoE Q4_K_M",
+      "family": "Qwen 4 35B-A3B",
+      "publisher": "Qwen",
+      "parameters": "35B-A3B",
+      "quantization": "Q4_K_M",
+      "formats": [
+        "GGUF"
+      ],
+      "abliterated": false,
+      "hub": "unsloth",
+      "max_context": 131072,
+      "weight_size_gib": 20.5,
+      "recommended_engine_slug": "llama-cpp"
+    },
+    {
+      "slug": "qwen-4-35b-a3b-abliterated-q4-k-m",
+      "name": "Qwen 4 35B-A3B MoE (Abliterated) Q4_K_M",
+      "family": "Qwen 4 35B-A3B",
+      "publisher": "community",
+      "parameters": "35B-A3B",
+      "quantization": "Q4_K_M",
+      "formats": [
+        "GGUF"
+      ],
+      "abliterated": true,
+      "hub": "SC117",
+      "max_context": 131072,
+      "weight_size_gib": 20.5,
+      "recommended_engine_slug": "llama-cpp"
+    },
+    {
+      "slug": "qwen-3-235b-a22b-iq4-xs",
+      "name": "Qwen 3 235B-A22B MoE IQ4_XS",
+      "family": "Qwen 3 235B-A22B",
+      "publisher": "Qwen",
+      "parameters": "235B-A22B",
+      "quantization": "IQ4_XS",
+      "formats": [
+        "GGUF"
+      ],
+      "abliterated": false,
+      "hub": "unsloth",
+      "max_context": 131072,
+      "weight_size_gib": 122,
+      "recommended_engine_slug": "ik-llama-cpp"
+    },
+    {
+      "slug": "muse-glimmer-1-5-30b-nvfp4",
+      "name": "Muse-Glimmer-1.5 30B VLM NVFP4",
+      "family": "Muse",
+      "publisher": "meta-models",
+      "parameters": "29.6B",
+      "quantization": "NVFP4",
+      "formats": [
+        "NVFP4",
+        "safetensors"
+      ],
+      "abliterated": false,
+      "hub": "meta-models/Muse-Glimmer-1.5-30B",
+      "weight_size_gib": 17.2,
+      "max_context": 1048576,
+      "recommended_engine_slug": "vllm",
+      "tags": [
+        "vlm",
+        "multimodal",
+        "coding",
+        "1m-ctx",
+        "dflash2"
+      ]
+    },
+    {
+      "slug": "muse-glimmer-1-5-30b-q4-k-m",
+      "name": "Muse-Glimmer-1.5 30B VLM Q4_K_M",
+      "family": "Muse",
+      "publisher": "meta-models",
+      "parameters": "29.6B",
+      "quantization": "Q4_K_M",
+      "formats": [
+        "GGUF"
+      ],
+      "abliterated": false,
+      "hub": "meta-models/Muse-Glimmer-1.5-30B",
+      "weight_size_gib": 18.4,
+      "max_context": 1048576,
+      "recommended_engine_slug": "llama-cpp",
+      "tags": [
+        "vlm",
+        "multimodal",
+        "coding",
+        "1m-ctx",
+        "gguf"
+      ]
+    },
+    {
+      "slug": "deepseek-v4-1-flash-iq2-xxs",
+      "name": "DeepSeek-V4.1-Flash 552B-A16B MoE IQ2_XXS",
+      "family": "DeepSeek",
+      "publisher": "deepseek-ai",
+      "parameters": "552B-A16B",
+      "quantization": "IQ2_XXS",
+      "formats": [
+        "GGUF",
+        "strata"
+      ],
+      "abliterated": false,
+      "hub": "deepseek-ai/DeepSeek-V4.1-Flash",
+      "weight_size_gib": 178.0,
+      "max_context": 1048576,
+      "recommended_engine_slug": "project-maya",
+      "tags": [
+        "moe",
+        "coding",
+        "agentic",
+        "engram-nvme",
+        "1m-ctx"
+      ]
+    },
+    {
+      "slug": "deepseek-v4-1-flash-q4-k-m",
+      "name": "DeepSeek-V4.1-Flash 552B-A16B MoE Q4_K_M",
+      "family": "DeepSeek",
+      "publisher": "deepseek-ai",
+      "parameters": "552B-A16B",
+      "quantization": "Q4_K_M",
+      "formats": [
+        "GGUF",
+        "strata"
+      ],
+      "abliterated": false,
+      "hub": "deepseek-ai/DeepSeek-V4.1-Flash",
+      "weight_size_gib": 312.0,
+      "max_context": 1048576,
+      "recommended_engine_slug": "project-maya",
+      "tags": [
+        "moe",
+        "coding",
+        "agentic",
+        "engram-nvme",
+        "1m-ctx"
+      ]
+    },
+    {
+      "slug": "glm-5-3-flash-iq3-s",
+      "name": "GLM-5.3-Flash MoE IQ3_S (Maya-L)",
+      "family": "GLM",
+      "publisher": "zai-org",
+      "parameters": "355B-A32B",
+      "quantization": "IQ3_S",
+      "formats": [
+        "GGUF"
+      ],
+      "abliterated": false,
+      "hub": "zai-org/GLM-5.3-Flash",
+      "weight_size_gib": 147.0,
+      "max_context": 262144,
+      "recommended_engine_slug": "project-maya",
+      "tags": [
+        "moe",
+        "coding",
+        "terminal",
+        "repo-agent"
+      ]
+    },
+    {
+      "slug": "glm-5-1-744b-iq2-xxs",
+      "name": "GLM-5.1 744B-A40B MoE IQ2_XXS",
+      "family": "GLM",
+      "publisher": "zai-org",
+      "parameters": "744B-A40B",
+      "quantization": "IQ2_XXS",
+      "formats": [
+        "GGUF"
+      ],
+      "abliterated": false,
+      "hub": "zai-org/GLM-5.1",
+      "weight_size_gib": 235.0,
+      "max_context": 262144,
+      "recommended_engine_slug": "project-maya",
+      "tags": [
+        "moe",
+        "coding",
+        "flagship"
+      ]
+    },
+    {
+      "slug": "hy4-flash-q4-k-m",
+      "name": "Tencent HY4-Flash MoE Q4_K_M (Engram)",
+      "family": "Hunyuan",
+      "publisher": "tencent",
+      "parameters": "310B-A18B",
+      "quantization": "Q4_K_M",
+      "formats": [
+        "GGUF"
+      ],
+      "abliterated": false,
+      "hub": "tencent/HY4-Flash",
+      "weight_size_gib": 158.0,
+      "max_context": 131072,
+      "recommended_engine_slug": "project-maya",
+      "tags": [
+        "moe",
+        "coding",
+        "engram-nvme",
+        "mtp"
+      ]
+    },
+    {
+      "slug": "qwen-3-8-27b-q4-k-m",
+      "name": "Qwen 3.8 27B Dense Q4_K_M",
+      "family": "Qwen",
+      "publisher": "Qwen",
+      "parameters": "27B",
+      "quantization": "Q4_K_M",
+      "formats": [
+        "GGUF"
+      ],
+      "abliterated": false,
+      "hub": "Qwen/Qwen3.8-27B",
+      "weight_size_gib": 16.4,
+      "max_context": 262144,
+      "recommended_engine_slug": "llama-cpp",
+      "tags": [
+        "coding",
+        "dense",
+        "sweet-spot",
+        "gguf"
+      ]
+    },
+    {
+      "slug": "qwen-3-6-27b-q4-k-m",
+      "name": "Qwen 3.6 27B Dense Q4_K_M",
+      "family": "Qwen",
+      "publisher": "Qwen",
+      "parameters": "27B",
+      "quantization": "Q4_K_M",
+      "formats": [
+        "GGUF"
+      ],
+      "abliterated": false,
+      "hub": "Qwen/Qwen3.6-27B",
+      "weight_size_gib": 16.4,
+      "max_context": 262144,
+      "recommended_engine_slug": "llama-cpp",
+      "tags": [
+        "coding",
+        "dense",
+        "sweet-spot",
+        "gguf"
+      ]
+    },
+    {
+      "slug": "qwen-3-5-397b-a17b-iq3-s",
+      "name": "Qwen 3.5 397B-A17B MoE IQ3_S",
+      "family": "Qwen",
+      "publisher": "Qwen",
+      "parameters": "397B-A17B",
+      "quantization": "IQ3_S",
+      "formats": [
+        "GGUF",
+        "strata"
+      ],
+      "abliterated": false,
+      "hub": "Qwen/Qwen3.5-397B-A17B",
+      "weight_size_gib": 165.0,
+      "max_context": 1048576,
+      "recommended_engine_slug": "strata",
+      "tags": [
+        "moe",
+        "coding",
+        "1m-ctx"
+      ]
+    },
+    {
+      "slug": "kimi-k2-5-1t-iq2-xxs",
+      "name": "Moonshot Kimi K2.5 1T-A32B MoE IQ2_XXS",
+      "family": "Kimi",
+      "publisher": "moonshotai",
+      "parameters": "1000B-A32B",
+      "quantization": "IQ2_XXS",
+      "formats": [
+        "GGUF"
+      ],
+      "abliterated": false,
+      "hub": "moonshotai/Kimi-K2.5",
+      "weight_size_gib": 315.0,
+      "max_context": 262144,
+      "recommended_engine_slug": "project-maya",
+      "tags": [
+        "moe",
+        "agentic",
+        "mcp"
+      ]
+    },
+    {
+      "slug": "minimax-m2-7-q4-k-m",
+      "name": "MiniMax M2.7 MoE Q4_K_M",
+      "family": "MiniMax",
+      "publisher": "MiniMaxAI",
+      "parameters": "230B-A10B",
+      "quantization": "Q4_K_M",
+      "formats": [
+        "GGUF",
+        "strata"
+      ],
+      "abliterated": false,
+      "hub": "MiniMaxAI/MiniMax-M2.7",
+      "weight_size_gib": 128.0,
+      "max_context": 1048576,
+      "recommended_engine_slug": "strata",
+      "tags": [
+        "moe",
+        "long-context",
+        "1m-ctx"
+      ]
+    },
+    {
+      "slug": "mimo-v2-flash-309b-iq3-s",
+      "name": "Xiaomi MiMo-V2-Flash 309B-A15B MoE IQ3_S",
+      "family": "MiMo",
+      "publisher": "XiaomiMiMo",
+      "parameters": "309B-A15B",
+      "quantization": "IQ3_S",
+      "formats": [
+        "GGUF",
+        "strata"
+      ],
+      "abliterated": false,
+      "hub": "XiaomiMiMo/MiMo-V2-Flash",
+      "weight_size_gib": 132.0,
+      "max_context": 262144,
+      "recommended_engine_slug": "strata",
+      "tags": [
+        "moe",
+        "fast-decode",
+        "coding"
+      ]
+    },
+    {
+      "slug": "omnivoice-tts-fp16",
+      "name": "OmniVoice (600+ Lang Zero-Shot TTS)",
+      "family": "Audio",
+      "publisher": "OmniVoice",
+      "parameters": "1.2B",
+      "quantization": "FP16",
+      "formats": [
+        "safetensors"
+      ],
+      "abliterated": false,
+      "hub": "OmniVoice/OmniVoice",
+      "weight_size_gib": 2.4,
+      "max_context": 4096,
+      "recommended_engine_slug": "faster-whisper-speaches",
+      "tags": [
+        "audio",
+        "tts",
+        "voice-cloning",
+        "multilingual"
+      ]
+    },
+    {
+      "slug": "kyutai-pocket-tts-fp16",
+      "name": "Kyutai PocketTTS (Ultra-Low Latency)",
+      "family": "Audio",
+      "publisher": "kyutai",
+      "parameters": "0.3B",
+      "quantization": "FP16",
+      "formats": [
+        "safetensors",
+        "ONNX"
+      ],
+      "abliterated": false,
+      "hub": "kyutai/pocket-tts",
+      "weight_size_gib": 0.7,
+      "max_context": 4096,
+      "recommended_engine_slug": "audio-cpp",
+      "tags": [
+        "audio",
+        "tts",
+        "cpu-friendly",
+        "realtime"
+      ]
+    },
+    {
+      "slug": "parakeet-v3-stt-fp16",
+      "name": "NVIDIA Parakeet V3 STT (Fast ASR)",
+      "family": "Audio",
+      "publisher": "nvidia",
+      "parameters": "0.6B",
+      "quantization": "FP16",
+      "formats": [
+        "safetensors",
+        "ONNX"
+      ],
+      "abliterated": false,
+      "hub": "nvidia/parakeet-tdt-0.6b-v3",
+      "weight_size_gib": 1.3,
+      "max_context": 4096,
+      "recommended_engine_slug": "faster-whisper-speaches",
+      "tags": [
+        "audio",
+        "asr",
+        "stt",
+        "realtime"
+      ]
+    },
+    {
+      "slug": "qwen3-tts-fp16",
+      "name": "Qwen3-TTS (Multilingual Voice)",
+      "family": "Audio",
+      "publisher": "Qwen",
+      "parameters": "1.5B",
+      "quantization": "FP16",
+      "formats": [
+        "safetensors"
+      ],
+      "abliterated": false,
+      "hub": "Qwen/Qwen3-TTS",
+      "weight_size_gib": 3.0,
+      "max_context": 8192,
+      "recommended_engine_slug": "faster-whisper-speaches",
+      "tags": [
+        "audio",
+        "tts",
+        "voice-cloning"
+      ]
+    },
+    {
+      "slug": "ace-step-1-5-music-fp16",
+      "name": "ACE-Step 1.5 (Local Music Generation)",
+      "family": "Audio",
+      "publisher": "ACE-Step",
+      "parameters": "3.5B",
+      "quantization": "FP16",
+      "formats": [
+        "safetensors"
+      ],
+      "abliterated": false,
+      "hub": "ACE-Step/ACE-Step-v1-3.5B",
+      "weight_size_gib": 7.0,
+      "max_context": 4096,
+      "recommended_engine_slug": "comfyui",
+      "tags": [
+        "audio",
+        "music",
+        "creative"
+      ]
+    },
+    {
+      "slug": "z-image-turbo-6b-fp8",
+      "name": "Z-Image-Turbo 6B FP8 (Fast Image Gen)",
+      "family": "Image",
+      "publisher": "Tongyi-MAI",
+      "parameters": "6B",
+      "quantization": "FP8",
+      "formats": [
+        "safetensors",
+        "GGUF"
+      ],
+      "abliterated": false,
+      "hub": "Tongyi-MAI/Z-Image-Turbo",
+      "weight_size_gib": 6.4,
+      "max_context": 4096,
+      "recommended_engine_slug": "comfyui",
+      "tags": [
+        "image",
+        "diffusion",
+        "fast",
+        "comfyui"
+      ]
+    },
+    {
+      "slug": "ltx-2-3-video-q4",
+      "name": "LTX-2.3 Video GGUF Q4_K_M",
+      "family": "Video",
+      "publisher": "Lightricks",
+      "parameters": "13B",
+      "quantization": "Q4_K_M",
+      "formats": [
+        "GGUF"
+      ],
+      "abliterated": false,
+      "hub": "Lightricks/LTX-2.3",
+      "weight_size_gib": 8.2,
+      "max_context": 4096,
+      "recommended_engine_slug": "comfyui",
+      "tags": [
+        "video",
+        "diffusion",
+        "comfyui",
+        "gguf"
+      ]
+    },
+    {
+      "slug": "wan-2-2-14b-video-fp8",
+      "name": "Wan 2.2 14B Video FP8",
+      "family": "Video",
+      "publisher": "Wan-AI",
+      "parameters": "14B",
+      "quantization": "FP8",
+      "formats": [
+        "safetensors",
+        "GGUF"
+      ],
+      "abliterated": false,
+      "hub": "Wan-AI/Wan2.2-14B",
+      "weight_size_gib": 14.5,
+      "max_context": 4096,
+      "recommended_engine_slug": "comfyui",
+      "tags": [
+        "video",
+        "diffusion",
+        "comfyui"
+      ]
+    },
+    {
+      "slug": "glm-ocr-vlm-fp16",
+      "name": "GLM-OCR (Document & Table OCR)",
+      "family": "OCR",
+      "publisher": "zai-org",
+      "parameters": "2B",
+      "quantization": "FP16",
+      "formats": [
+        "safetensors"
+      ],
+      "abliterated": false,
+      "hub": "zai-org/GLM-OCR",
+      "weight_size_gib": 4.1,
+      "max_context": 32768,
+      "recommended_engine_slug": "vllm",
+      "tags": [
+        "ocr",
+        "vlm",
+        "documents"
+      ]
+    },
+    {
+      "id": "neutrino-2-26b-detta",
+      "model_family": "Neutrino-2",
+      "display_name": "Fermion Neutrino-2 26.4B (Looped Reasoning, 4.8 GB)",
+      "name": "Fermion Neutrino-2 26.4B (Looped Reasoning, 4.8 GB)",
+      "total_params_b": 26.4,
+      "active_params_b": 26.4,
+      "is_moe": 0,
+      "quant_format": "DETTA-11x",
+      "weight_size_gib": 4.8,
+      "max_context": 131072,
+      "recommended_engine_slug": "detta",
+      "hf_repo": "fermion-research/neutrino-2",
+      "updated_at": "2026-12-24"
+    }
+  ],
+  "hardware_profiles": [
+    {
+      "slug": "rtx-3060-12gb",
+      "name": "RTX 3060 12 GB",
+      "vendor": "NVIDIA",
+      "memory_gb": 12,
+      "memory_type": "GDDR6",
+      "compute_capability": "8.6",
+      "backend": "CUDA",
+      "bandwidth_gbps": 360,
+      "arch": "sm_86",
+      "tdp_watts": 170,
+      "supports_cuda13": true,
+      "notes": "Ampere SM 8.6; BF16/FlashAttention2 supported. Popular 12 GB budget local-AI card."
+    },
+    {
+      "slug": "rtx-3090-24gb",
+      "name": "RTX 3090 24 GB",
+      "vendor": "NVIDIA",
+      "memory_gb": 24,
+      "memory_type": "GDDR6X",
+      "compute_capability": "8.6",
+      "backend": "CUDA",
+      "bandwidth_gbps": 936,
+      "arch": "sm_86",
+      "tdp_watts": 350,
+      "supports_cuda13": true,
+      "notes": "Ampere SM 8.6; 936 GB/s + NVLink support. Gold-standard used multi-GPU homelab card (2x/4x rigs)."
+    },
+    {
+      "slug": "rtx-4060-ti-16gb",
+      "name": "RTX 4060 Ti 16 GB",
+      "vendor": "NVIDIA",
+      "memory_gb": 16,
+      "memory_type": "GDDR6",
+      "compute_capability": "8.9",
+      "backend": "CUDA",
+      "bandwidth_gbps": 288,
+      "arch": "sm_89",
+      "tdp_watts": 165,
+      "supports_cuda13": true,
+      "supports_fp8": true,
+      "notes": "Ada Lovelace SM 8.9; supports FP8 and CUDA 13; 16 GB VRAM at modest 288 GB/s bandwidth."
+    },
+    {
+      "slug": "rtx-4090-24gb",
+      "name": "RTX 4090 24 GB",
+      "vendor": "NVIDIA",
+      "memory_gb": 24,
+      "memory_type": "GDDR6X",
+      "compute_capability": "8.9",
+      "backend": "CUDA",
+      "bandwidth_gbps": 1008,
+      "arch": "sm_89",
+      "tdp_watts": 450,
+      "supports_cuda13": true,
+      "supports_fp8": true,
+      "notes": "Ada SM 8.9; 1 TB/s bandwidth, FP8 Tensor Cores."
+    },
+    {
+      "slug": "rtx-5060-ti-16gb",
+      "name": "RTX 5060 Ti 16 GB",
+      "vendor": "NVIDIA",
+      "memory_gb": 16,
+      "memory_type": "GDDR7",
+      "compute_capability": "12.0",
+      "backend": "CUDA",
+      "bandwidth_gbps": 448,
+      "arch": "sm_120",
+      "tdp_watts": 180,
+      "supports_cuda13": true,
+      "supports_fp8": true,
+      "notes": "Blackwell SM 12.0; native NVFP4/FP8 and 448 GB/s GDDR7."
+    },
+    {
+      "slug": "rtx-5090-32gb",
+      "name": "RTX 5090 32 GB",
+      "vendor": "NVIDIA",
+      "memory_gb": 32,
+      "memory_type": "GDDR7",
+      "compute_capability": "12.0",
+      "backend": "CUDA",
+      "bandwidth_gbps": 1792,
+      "arch": "sm_120",
+      "tdp_watts": 575,
+      "supports_cuda13": true,
+      "supports_fp8": true,
+      "notes": "Blackwell SM 12.0; 1.79 TB/s GDDR7, native NVFP4/FP8."
+    },
+    {
+      "slug": "tesla-p40-24gb",
+      "name": "Tesla P40 24 GB",
+      "vendor": "NVIDIA",
+      "memory_gb": 24,
+      "memory_type": "GDDR5",
+      "compute_capability": "6.1",
+      "backend": "CUDA",
+      "bandwidth_gbps": 346,
+      "arch": "sm_61",
+      "tdp_watts": 250,
+      "notes": "Pascal SM 6.1; 24 GB VRAM with DP4A INT8, very slow FP16 prefill, no FlashAttention2, requires EPS-12V 8-pin (NOT PCIe 8-pin!), Above 4G Decoding, and passive blower shroud. Use llama.cpp/ik_llama.cpp."
+    },
+    {
+      "slug": "tesla-p100-16gb",
+      "name": "Tesla P100 16 GB",
+      "vendor": "NVIDIA",
+      "memory_gb": 16,
+      "memory_type": "HBM2",
+      "compute_capability": "6.0",
+      "backend": "CUDA",
+      "bandwidth_gbps": 732,
+      "arch": "sm_60",
+      "tdp_watts": 250,
+      "notes": "Pascal SM 6.0; fast 732 GB/s HBM2 and native FP16 (unlike P40!), no DP4A/Tensor Cores, requires EPS-12V 8-pin + blower fan + Above 4G Decoding. Great budget llama.cpp card for 12B-14B Q4."
+    },
+    {
+      "slug": "tesla-v100-16gb",
+      "name": "Tesla V100 16 GB",
+      "vendor": "NVIDIA",
+      "memory_gb": 16,
+      "memory_type": "HBM2",
+      "compute_capability": "7.0",
+      "backend": "CUDA",
+      "bandwidth_gbps": 900,
+      "arch": "sm_70",
+      "tdp_watts": 250,
+      "notes": "Volta SM 7.0; 900 GB/s HBM2 + FP16 Tensor Cores, no BF16/FlashAttention2. SXM2-to-PCIe adapters exist; needs EPS-12V + blower cooling."
+    },
+    {
+      "slug": "radeon-ai-pro-r9700-32gb",
+      "name": "AMD Radeon AI PRO R9700 32 GB",
+      "vendor": "AMD",
+      "memory_gb": 32,
+      "memory_type": "GDDR6",
+      "gpu_architecture": "gfx1201",
+      "backend": "ROCm",
+      "bandwidth_gbps": 640,
+      "arch": "gfx1201",
+      "tdp_watts": 300,
+      "supports_fp8": true,
+      "notes": "RDNA4 gfx1201 Workstation 32 GB.x on Linux ROCm."
+    },
+    {
+      "slug": "rx-7900-xtx-24gb",
+      "name": "RX 7900 XTX 24 GB",
+      "vendor": "AMD",
+      "memory_gb": 24,
+      "memory_type": "GDDR6",
+      "gpu_architecture": "gfx1100",
+      "backend": "ROCm",
+      "bandwidth_gbps": 960,
+      "arch": "gfx1100",
+      "tdp_watts": 355,
+      "notes": "RDNA3 gfx1100; 24 GB at 960 GB/s, strong Linux ROCm and Vulkan support."
+    },
+    {
+      "slug": "rx-6800-xt-16gb",
+      "name": "RX 6800 XT 16 GB",
+      "vendor": "AMD",
+      "memory_gb": 16,
+      "memory_type": "GDDR6",
+      "gpu_architecture": "gfx1030",
+      "backend": "ROCm",
+      "bandwidth_gbps": 512,
+      "arch": "gfx1030",
+      "tdp_watts": 300,
+      "notes": "RDNA2 gfx1030; 16 GB GDDR6, strong llama.cpp ROCm/Vulkan value."
+    },
+    {
+      "slug": "radeon-vii-16gb",
+      "name": "Radeon VII 16 GB",
+      "vendor": "AMD",
+      "memory_gb": 16,
+      "memory_type": "HBM2",
+      "gpu_architecture": "gfx906",
+      "backend": "ROCm",
+      "bandwidth_gbps": 1024,
+      "arch": "gfx906",
+      "tdp_watts": 300,
+      "notes": "Vega 20 gfx906; 1 TB/s HBM2! ROCm 6.x dropped official gfx906 support — use ROCm 5.7/6.2 community builds or llama.cpp Vulkan on Linux."
+    },
+    {
+      "slug": "apple-m3-max-64gb",
+      "name": "Apple M3 Max 64 GB",
+      "vendor": "Apple",
+      "memory_gb": 64,
+      "memory_type": "unified",
+      "gpu_architecture": "Apple Silicon",
+      "backend": "Metal",
+      "unified_memory": true,
+      "bandwidth_gbps": 400,
+      "arch": "apple",
+      "tdp_watts": 90,
+      "notes": "macOS Metal / MLX / llama.cpp; 400 GB/s unified memory (~48 GB default GPU limit)."
+    },
+    {
+      "slug": "apple-m3-max-128gb",
+      "name": "Apple M3 Max 128 GB",
+      "vendor": "Apple",
+      "memory_gb": 128,
+      "memory_type": "unified",
+      "gpu_architecture": "Apple Silicon",
+      "backend": "Metal",
+      "unified_memory": true,
+      "bandwidth_gbps": 400,
+      "arch": "apple",
+      "tdp_watts": 90,
+      "notes": "macOS Metal / MLX / llama.cpp; 400 GB/s unified memory (~96 GB default GPU limit)."
+    },
+    {
+      "slug": "apple-m4-max-64gb",
+      "name": "Apple M4 Max 64 GB",
+      "vendor": "Apple",
+      "memory_gb": 64,
+      "memory_type": "unified",
+      "gpu_architecture": "Apple Silicon",
+      "backend": "Metal",
+      "unified_memory": true,
+      "bandwidth_gbps": 546,
+      "arch": "apple",
+      "tdp_watts": 95,
+      "notes": "macOS Metal / MLX / llama.cpp; 546 GB/s unified memory."
+    },
+    {
+      "slug": "apple-m4-max-128gb",
+      "name": "Apple M4 Max 128 GB",
+      "vendor": "Apple",
+      "memory_gb": 128,
+      "memory_type": "unified",
+      "gpu_architecture": "Apple Silicon",
+      "backend": "Metal",
+      "unified_memory": true,
+      "bandwidth_gbps": 546,
+      "arch": "apple",
+      "tdp_watts": 95,
+      "notes": "macOS Metal / MLX / llama.cpp; 546 GB/s unified memory."
+    },
+    {
+      "slug": "gtx-1060-6gb",
+      "name": "GTX 1060 6 GB",
+      "vendor": "NVIDIA",
+      "memory_gb": 6,
+      "memory_type": "GDDR5",
+      "bandwidth_gbps": 192,
+      "arch": "sm_61",
+      "compute_capability": "6.1",
+      "tdp_watts": 120,
+      "backend": "CUDA",
+      "notes": "Pascal SM 6.1; no Tensor Cores or FP16 acceleration. Use llama.cpp CUDA or Vulkan for 3B-8B Q4 models."
+    },
+    {
+      "slug": "gtx-1070-8gb",
+      "name": "GTX 1070 8 GB",
+      "vendor": "NVIDIA",
+      "memory_gb": 8,
+      "memory_type": "GDDR5",
+      "bandwidth_gbps": 256,
+      "arch": "sm_61",
+      "compute_capability": "6.1",
+      "tdp_watts": 150,
+      "backend": "CUDA",
+      "notes": "Pascal SM 6.1; no Tensor Cores. Fits 7B-8B Q4_K_M in llama.cpp."
+    },
+    {
+      "slug": "gtx-1080-ti-11gb",
+      "name": "GTX 1080 Ti 11 GB",
+      "vendor": "NVIDIA",
+      "memory_gb": 11,
+      "memory_type": "GDDR5X",
+      "bandwidth_gbps": 484,
+      "arch": "sm_61",
+      "compute_capability": "6.1",
+      "tdp_watts": 250,
+      "backend": "CUDA",
+      "notes": "Pascal SM 6.1 with fast 484 GB/s GDDR5X; no Tensor Cores/FP16. Great legacy llama.cpp card for 12B-14B Q4."
+    },
+    {
+      "slug": "titan-rtx-24gb",
+      "name": "TITAN RTX 24 GB",
+      "vendor": "NVIDIA",
+      "memory_gb": 24,
+      "memory_type": "GDDR6",
+      "bandwidth_gbps": 672,
+      "arch": "sm_75",
+      "compute_capability": "7.5",
+      "tdp_watts": 280,
+      "backend": "CUDA",
+      "notes": "Turing SM 7.5 with FP16 Tensor Cores and 24 GB VRAM; no BF16/FP8. Strong llama.cpp/vLLM legacy 24 GB option."
+    },
+    {
+      "slug": "rtx-2060-12gb",
+      "name": "RTX 2060 12 GB",
+      "vendor": "NVIDIA",
+      "memory_gb": 12,
+      "memory_type": "GDDR6",
+      "bandwidth_gbps": 336,
+      "arch": "sm_75",
+      "compute_capability": "7.5",
+      "tdp_watts": 185,
+      "backend": "CUDA",
+      "notes": "Turing SM 7.5; 12 GB budget card with FP16 Tensor Cores."
+    },
+    {
+      "slug": "rtx-2080-ti-11gb",
+      "name": "RTX 2080 Ti 11 GB",
+      "vendor": "NVIDIA",
+      "memory_gb": 11,
+      "memory_type": "GDDR6",
+      "bandwidth_gbps": 616,
+      "arch": "sm_75",
+      "compute_capability": "7.5",
+      "tdp_watts": 250,
+      "backend": "CUDA",
+      "notes": "Turing SM 7.5; high 616 GB/s bandwidth."
+    },
+    {
+      "slug": "rtx-2080-ti-22gb-mod",
+      "name": "RTX 2080 Ti 22 GB (VRAM Mod)",
+      "vendor": "NVIDIA",
+      "memory_gb": 22,
+      "memory_type": "GDDR6",
+      "bandwidth_gbps": 616,
+      "arch": "sm_75",
+      "compute_capability": "7.5",
+      "tdp_watts": 250,
+      "backend": "CUDA",
+      "notes": "Community hardware-modded 22 GB Turing card; 616 GB/s bandwidth, works with standard drivers in llama.cpp and vLLM (FP16/GPTQ/AWQ)."
+    },
+    {
+      "slug": "rtx-3080-10gb",
+      "name": "RTX 3080 10 GB",
+      "vendor": "NVIDIA",
+      "memory_gb": 10,
+      "memory_type": "GDDR6X",
+      "bandwidth_gbps": 760,
+      "arch": "sm_86",
+      "compute_capability": "8.6",
+      "tdp_watts": 320,
+      "backend": "CUDA",
+      "supports_cuda13": true,
+      "notes": "Ampere SM 8.6; very fast 760 GB/s bandwidth but constrained to 10 GB VRAM."
+    },
+    {
+      "slug": "rtx-4070-ti-super-16gb",
+      "name": "RTX 4070 Ti Super 16 GB",
+      "vendor": "NVIDIA",
+      "memory_gb": 16,
+      "memory_type": "GDDR6X",
+      "bandwidth_gbps": 672,
+      "arch": "sm_89",
+      "compute_capability": "8.9",
+      "tdp_watts": 285,
+      "backend": "CUDA",
+      "supports_cuda13": true,
+      "supports_fp8": true,
+      "notes": "Ada SM 8.9; 2.3x faster memory bandwidth than 4060 Ti 16 GB."
+    },
+    {
+      "slug": "rtx-4080-16gb",
+      "name": "RTX 4080 16 GB",
+      "vendor": "NVIDIA",
+      "memory_gb": 16,
+      "memory_type": "GDDR6X",
+      "bandwidth_gbps": 717,
+      "arch": "sm_89",
+      "compute_capability": "8.9",
+      "tdp_watts": 320,
+      "backend": "CUDA",
+      "supports_cuda13": true,
+      "supports_fp8": true,
+      "notes": "Ada SM 8.9; FP8 capable, 717 GB/s."
+    },
+    {
+      "slug": "rtx-4090-48gb-mod",
+      "name": "RTX 4090 48 GB (VRAM Mod)",
+      "vendor": "NVIDIA",
+      "memory_gb": 48,
+      "memory_type": "GDDR6X",
+      "bandwidth_gbps": 1008,
+      "arch": "sm_89",
+      "compute_capability": "8.9",
+      "tdp_watts": 450,
+      "backend": "CUDA",
+      "supports_cuda13": true,
+      "supports_fp8": true,
+      "notes": "Blower-style 48 GB PCB-modded RTX 4090; 1 TB/s bandwidth and FP8, popular for fitting 70B Q4 in single card."
+    },
+    {
+      "slug": "rtx-5070-ti-16gb",
+      "name": "RTX 5070 Ti 16 GB",
+      "vendor": "NVIDIA",
+      "memory_gb": 16,
+      "memory_type": "GDDR7",
+      "bandwidth_gbps": 896,
+      "arch": "sm_120",
+      "compute_capability": "12.0",
+      "tdp_watts": 300,
+      "backend": "CUDA",
+      "supports_cuda13": true,
+      "supports_fp8": true,
+      "notes": "Blackwell SM 12.0; 896 GB/s GDDR7 + native NVFP4."
+    },
+    {
+      "slug": "rtx-5080-16gb",
+      "name": "RTX 5080 16 GB",
+      "vendor": "NVIDIA",
+      "memory_gb": 16,
+      "memory_type": "GDDR7",
+      "bandwidth_gbps": 960,
+      "arch": "sm_120",
+      "compute_capability": "12.0",
+      "tdp_watts": 360,
+      "backend": "CUDA",
+      "supports_cuda13": true,
+      "supports_fp8": true,
+      "notes": "Blackwell SM 12.0; 960 GB/s GDDR7 + native NVFP4."
+    },
+    {
+      "slug": "rtx-pro-6000-blackwell-96gb",
+      "name": "RTX PRO 6000 Blackwell 96 GB",
+      "vendor": "NVIDIA",
+      "memory_gb": 96,
+      "memory_type": "GDDR7 ECC",
+      "bandwidth_gbps": 1792,
+      "arch": "sm_120",
+      "compute_capability": "12.0",
+      "tdp_watts": 600,
+      "backend": "CUDA",
+      "supports_cuda13": true,
+      "supports_fp8": true,
+      "notes": "Blackwell Workstation flagship; 96 GB ECC GDDR7 at 1.79 TB/s, native NVFP4/FP8. Requires 600W 12V-2x6 power; Max-Q variant is 300W."
+    },
+    {
+      "slug": "rtx-6000-ada-48gb",
+      "name": "RTX 6000 Ada 48 GB",
+      "vendor": "NVIDIA",
+      "memory_gb": 48,
+      "memory_type": "GDDR6 ECC",
+      "bandwidth_gbps": 960,
+      "arch": "sm_89",
+      "compute_capability": "8.9",
+      "tdp_watts": 300,
+      "backend": "CUDA",
+      "supports_cuda13": true,
+      "supports_fp8": true,
+      "notes": "Ada Lovelace Workstation 48 GB ECC; FP8 capable, single-card 70B Q4."
+    },
+    {
+      "slug": "rtx-a6000-48gb",
+      "name": "RTX A6000 48 GB",
+      "vendor": "NVIDIA",
+      "memory_gb": 48,
+      "memory_type": "GDDR6 ECC",
+      "bandwidth_gbps": 768,
+      "arch": "sm_86",
+      "compute_capability": "8.6",
+      "tdp_watts": 300,
+      "backend": "CUDA",
+      "supports_cuda13": true,
+      "notes": "Ampere Workstation 48 GB ECC with NVLink."
+    },
+    {
+      "slug": "rtx-a5000-24gb",
+      "name": "RTX A5000 24 GB",
+      "vendor": "NVIDIA",
+      "memory_gb": 24,
+      "memory_type": "GDDR6 ECC",
+      "bandwidth_gbps": 768,
+      "arch": "sm_86",
+      "compute_capability": "8.6",
+      "tdp_watts": 230,
+      "backend": "CUDA",
+      "supports_cuda13": true,
+      "notes": "Ampere Workstation 24 GB ECC; lower TDP than 3090."
+    },
+    {
+      "slug": "rtx-a4000-16gb",
+      "name": "RTX A4000 16 GB",
+      "vendor": "NVIDIA",
+      "memory_gb": 16,
+      "memory_type": "GDDR6 ECC",
+      "bandwidth_gbps": 448,
+      "arch": "sm_86",
+      "compute_capability": "8.6",
+      "tdp_watts": 140,
+      "backend": "CUDA",
+      "supports_cuda13": true,
+      "notes": "Single-slot 140W Ampere 16 GB workstation card."
+    },
+    {
+      "slug": "rtx-a2000-12gb",
+      "name": "RTX A2000 12 GB (SFF 70W)",
+      "vendor": "NVIDIA",
+      "memory_gb": 12,
+      "memory_type": "GDDR6 ECC",
+      "bandwidth_gbps": 288,
+      "arch": "sm_86",
+      "compute_capability": "8.6",
+      "tdp_watts": 70,
+      "backend": "CUDA",
+      "supports_cuda13": true,
+      "notes": "Low-profile 70W slot-powered Ampere 12 GB card; check SFF motherboard PCIe slot power limit (some 35W SFF slots cannot power 70W cards!)."
+    },
+    {
+      "slug": "l40s-48gb",
+      "name": "NVIDIA L40S 48 GB",
+      "vendor": "NVIDIA",
+      "memory_gb": 48,
+      "memory_type": "GDDR6 ECC",
+      "bandwidth_gbps": 864,
+      "arch": "sm_89",
+      "compute_capability": "8.9",
+      "tdp_watts": 350,
+      "backend": "CUDA",
+      "supports_cuda13": true,
+      "supports_fp8": true,
+      "notes": "Passive datacenter Ada 48 GB card; requires server chassis airflow or shroud fan mod."
+    },
+    {
+      "slug": "a100-40gb",
+      "name": "NVIDIA A100 40 GB",
+      "vendor": "NVIDIA",
+      "memory_gb": 40,
+      "memory_type": "HBM2e",
+      "bandwidth_gbps": 1555,
+      "arch": "sm_80",
+      "compute_capability": "8.0",
+      "tdp_watts": 250,
+      "backend": "CUDA",
+      "supports_cuda13": true,
+      "notes": "Ampere datacenter HBM2e; BF16/FlashAttention2; passive cooling."
+    },
+    {
+      "slug": "a100-80gb",
+      "name": "NVIDIA A100 80 GB",
+      "vendor": "NVIDIA",
+      "memory_gb": 80,
+      "memory_type": "HBM2e",
+      "bandwidth_gbps": 2039,
+      "arch": "sm_80",
+      "compute_capability": "8.0",
+      "tdp_watts": 300,
+      "backend": "CUDA",
+      "supports_cuda13": true,
+      "notes": "Ampere datacenter 80 GB HBM2e at 2 TB/s."
+    },
+    {
+      "slug": "h100-80gb",
+      "name": "NVIDIA H100 80 GB",
+      "vendor": "NVIDIA",
+      "memory_gb": 80,
+      "memory_type": "HBM3",
+      "bandwidth_gbps": 3350,
+      "arch": "sm_90",
+      "compute_capability": "9.0",
+      "tdp_watts": 700,
+      "backend": "CUDA",
+      "supports_cuda13": true,
+      "supports_fp8": true,
+      "notes": "Hopper SM 9.0; FP8 Transformer Engine, 3.35 TB/s HBM3."
+    },
+    {
+      "slug": "h200-141gb",
+      "name": "NVIDIA H200 141 GB",
+      "vendor": "NVIDIA",
+      "memory_gb": 141,
+      "memory_type": "HBM3e",
+      "bandwidth_gbps": 4800,
+      "arch": "sm_90",
+      "compute_capability": "9.0",
+      "tdp_watts": 700,
+      "backend": "CUDA",
+      "supports_cuda13": true,
+      "supports_fp8": true,
+      "notes": "Hopper SM 9.0 with 141 GB HBM3e at 4.8 TB/s."
+    },
+    {
+      "slug": "b200-192gb",
+      "name": "NVIDIA B200 192 GB",
+      "vendor": "NVIDIA",
+      "memory_gb": 192,
+      "memory_type": "HBM3e",
+      "bandwidth_gbps": 8000,
+      "arch": "sm_100",
+      "compute_capability": "10.0",
+      "tdp_watts": 1000,
+      "backend": "CUDA",
+      "supports_cuda13": true,
+      "supports_fp8": true,
+      "notes": "Blackwell datacenter SM 10.0; 192 GB HBM3e at 8 TB/s, native FP4."
+    },
+    {
+      "slug": "tesla-k80-24gb",
+      "name": "Tesla K80 24 GB (Dual Kepler)",
+      "vendor": "NVIDIA",
+      "memory_gb": 24,
+      "memory_type": "GDDR5",
+      "bandwidth_gbps": 240,
+      "arch": "sm_37",
+      "compute_capability": "3.7",
+      "tdp_watts": 300,
+      "backend": "CUDA",
+      "notes": "Legacy Kepler SM 3.7 (2x 12 GB dies); dropped from CUDA 12/13 and modern vLLM. Requires old CUDA 11.4 / legacy llama.cpp build and blower cooling."
+    },
+    {
+      "slug": "tesla-m40-24gb",
+      "name": "Tesla M40 24 GB (Maxwell)",
+      "vendor": "NVIDIA",
+      "memory_gb": 24,
+      "memory_type": "GDDR5",
+      "bandwidth_gbps": 288,
+      "arch": "sm_52",
+      "compute_capability": "5.2",
+      "tdp_watts": 250,
+      "backend": "CUDA",
+      "notes": "Legacy Maxwell SM 5.2; very slow FP16, no Tensor Cores, passive cooling (needs 3D-printed blower fan) + Above 4G Decoding in BIOS."
+    },
+    {
+      "slug": "tesla-p4-8gb",
+      "name": "Tesla P4 8 GB (75W SFF)",
+      "vendor": "NVIDIA",
+      "memory_gb": 8,
+      "memory_type": "GDDR5",
+      "bandwidth_gbps": 192,
+      "arch": "sm_61",
+      "compute_capability": "6.1",
+      "tdp_watts": 75,
+      "backend": "CUDA",
+      "notes": "Low-profile 75W passive Pascal card; INT8 DP4A supported, needs case fan."
+    },
+    {
+      "slug": "tesla-v100-32gb",
+      "name": "Tesla V100 32 GB",
+      "vendor": "NVIDIA",
+      "memory_gb": 32,
+      "memory_type": "HBM2",
+      "bandwidth_gbps": 900,
+      "arch": "sm_70",
+      "compute_capability": "7.0",
+      "tdp_watts": 250,
+      "backend": "CUDA",
+      "notes": "Volta SM 7.0 32 GB HBM2 at 900 GB/s; fits 30B-A3B Q4 or 32B Q4 in llama.cpp/vLLM (FP16)."
+    },
+    {
+      "slug": "tesla-t4-16gb",
+      "name": "Tesla T4 16 GB",
+      "vendor": "NVIDIA",
+      "memory_gb": 16,
+      "memory_type": "GDDR6",
+      "bandwidth_gbps": 300,
+      "arch": "sm_75",
+      "compute_capability": "7.5",
+      "tdp_watts": 70,
+      "backend": "CUDA",
+      "notes": "Turing SM 7.5 70W low-profile passive card; FP16 Tensor Cores, needs airflow."
+    },
+    {
+      "slug": "cmp-100hx-16gb",
+      "name": "NVIDIA CMP 100HX 16 GB (Mining)",
+      "vendor": "NVIDIA",
+      "memory_gb": 16,
+      "memory_type": "HBM2",
+      "bandwidth_gbps": 850,
+      "arch": "sm_70",
+      "compute_capability": "7.0",
+      "tdp_watts": 250,
+      "backend": "CUDA",
+      "notes": "Cut-down Volta V100 mining card; PCIe 1.1 x4 link bottleneck (~1 GB/s host transfer — terrible for CPU offload, fine if model fits 100% in 16 GB HBM2!). Needs Linux/patched drivers and blower fan."
+    },
+    {
+      "slug": "cmp-170hx-8gb",
+      "name": "NVIDIA CMP 170HX 8 GB (Stock GA100 Mining)",
+      "vendor": "NVIDIA",
+      "memory_gb": 8,
+      "memory_type": "HBM2e",
+      "bandwidth_gbps": 1493,
+      "arch": "sm_80",
+      "compute_capability": "8.0",
+      "tdp_watts": 250,
+      "backend": "CUDA",
+      "notes": "Stock 8 GB GA100 mining card; PCIe 1.1 x4 bottleneck (~1 GB/s). Eligible for documented cmpunlocker 64 GB unlock (per-card HBM stability varies; see LTT Labs 2026-09-12)."
+    },
+    {
+      "slug": "rx-580-8gb",
+      "name": "AMD RX 580 8 GB (Polaris)",
+      "vendor": "AMD",
+      "memory_gb": 8,
+      "memory_type": "GDDR5",
+      "bandwidth_gbps": 256,
+      "arch": "gfx803",
+      "gpu_architecture": "gfx803",
+      "tdp_watts": 185,
+      "backend": "Vulkan",
+      "notes": "Polaris gfx803; dropped by modern ROCm. Use llama.cpp Vulkan backend on Linux or Windows."
+    },
+    {
+      "slug": "rx-6700-xt-12gb",
+      "name": "RX 6700 XT 12 GB",
+      "vendor": "AMD",
+      "memory_gb": 12,
+      "memory_type": "GDDR6",
+      "bandwidth_gbps": 384,
+      "arch": "gfx1031",
+      "gpu_architecture": "gfx1031",
+      "tdp_watts": 230,
+      "backend": "ROCm",
+      "notes": "RDNA2 gfx1031; use HSA_OVERRIDE_GFX_VERSION=10.3.0 on Linux ROCm or Vulkan."
+    },
+    {
+      "slug": "rx-7900-xt-20gb",
+      "name": "RX 7900 XT 20 GB",
+      "vendor": "AMD",
+      "memory_gb": 20,
+      "memory_type": "GDDR6",
+      "bandwidth_gbps": 800,
+      "arch": "gfx1100",
+      "gpu_architecture": "gfx1100",
+      "tdp_watts": 315,
+      "backend": "ROCm",
+      "notes": "RDNA3 gfx1100; official ROCm 6+ support on Linux."
+    },
+    {
+      "slug": "rx-9070-xt-16gb",
+      "name": "RX 9070 XT 16 GB",
+      "vendor": "AMD",
+      "memory_gb": 16,
+      "memory_type": "GDDR6",
+      "bandwidth_gbps": 640,
+      "arch": "gfx1201",
+      "gpu_architecture": "gfx1201",
+      "tdp_watts": 304,
+      "backend": "ROCm",
+      "supports_fp8": true,
+      "notes": "RDNA4 gfx1201; native FP8 WMMA, Linux ROCm 6.4+ and Vulkan."
+    },
+    {
+      "slug": "instinct-mi25-16gb",
+      "name": "AMD Instinct MI25 16 GB",
+      "vendor": "AMD",
+      "memory_gb": 16,
+      "memory_type": "HBM2",
+      "bandwidth_gbps": 484,
+      "arch": "gfx900",
+      "gpu_architecture": "gfx900",
+      "tdp_watts": 300,
+      "backend": "Vulkan",
+      "notes": "Legacy Vega 10 gfx900; passive server card, dropped from modern ROCm (use Vulkan or older ROCm 5.x)."
+    },
+    {
+      "slug": "instinct-mi50-16gb",
+      "name": "AMD Instinct MI50 16 GB",
+      "vendor": "AMD",
+      "memory_gb": 16,
+      "memory_type": "HBM2",
+      "bandwidth_gbps": 1024,
+      "arch": "gfx906",
+      "gpu_architecture": "gfx906",
+      "tdp_watts": 300,
+      "backend": "ROCm",
+      "notes": "Vega 20 gfx906; 1 TB/s HBM2 for ~£150-200 used! Needs Linux, passive blower shroud, Above 4G Decoding, and ROCm 6.2/Vulkan build."
+    },
+    {
+      "slug": "instinct-mi50-32gb",
+      "name": "AMD Instinct MI50 32 GB",
+      "vendor": "AMD",
+      "memory_gb": 32,
+      "memory_type": "HBM2",
+      "bandwidth_gbps": 1024,
+      "arch": "gfx906",
+      "gpu_architecture": "gfx906",
+      "tdp_watts": 300,
+      "backend": "ROCm",
+      "notes": "Rare 32 GB Vega 20 gfx906 HBM2; 1 TB/s bandwidth, Linux + blower fan + community ROCm/Vulkan."
+    },
+    {
+      "slug": "instinct-mi60-32gb",
+      "name": "AMD Instinct MI60 32 GB",
+      "vendor": "AMD",
+      "memory_gb": 32,
+      "memory_type": "HBM2",
+      "bandwidth_gbps": 1024,
+      "arch": "gfx906",
+      "gpu_architecture": "gfx906",
+      "tdp_watts": 300,
+      "backend": "ROCm",
+      "notes": "Vega 20 gfx906 32 GB HBM2; same Linux/ROCm/cooling caveats as MI50."
+    },
+    {
+      "slug": "instinct-mi100-32gb",
+      "name": "AMD Instinct MI100 32 GB",
+      "vendor": "AMD",
+      "memory_gb": 32,
+      "memory_type": "HBM2",
+      "bandwidth_gbps": 1228,
+      "arch": "gfx908",
+      "gpu_architecture": "gfx908",
+      "tdp_watts": 300,
+      "backend": "ROCm",
+      "notes": "CDNA1 gfx908; 1.23 TB/s HBM2, Matrix Cores, passive Linux datacenter card."
+    },
+    {
+      "slug": "instinct-mi210-64gb",
+      "name": "AMD Instinct MI210 64 GB",
+      "vendor": "AMD",
+      "memory_gb": 64,
+      "memory_type": "HBM2e",
+      "bandwidth_gbps": 1638,
+      "arch": "gfx90a",
+      "gpu_architecture": "gfx90a",
+      "tdp_watts": 300,
+      "backend": "ROCm",
+      "notes": "CDNA2 gfx90a; 64 GB HBM2e, full ROCm/vLLM/SGLang Linux support."
+    },
+    {
+      "slug": "instinct-mi300x-192gb",
+      "name": "AMD Instinct MI300X 192 GB",
+      "vendor": "AMD",
+      "memory_gb": 192,
+      "memory_type": "HBM3",
+      "bandwidth_gbps": 5300,
+      "arch": "gfx942",
+      "gpu_architecture": "gfx942",
+      "tdp_watts": 750,
+      "backend": "ROCm",
+      "supports_fp8": true,
+      "notes": "CDNA3 gfx942; 192 GB HBM3 at 5.3 TB/s, native FP8."
+    },
+    {
+      "slug": "intel-arc-a770-16gb",
+      "name": "Intel Arc A770 16 GB",
+      "vendor": "Intel",
+      "memory_gb": 16,
+      "memory_type": "GDDR6",
+      "bandwidth_gbps": 560,
+      "arch": "xe-hpg",
+      "gpu_architecture": "Xe-HPG",
+      "tdp_watts": 225,
+      "backend": "SYCL",
+      "notes": "Requires Resizable BAR (ReBAR) in BIOS! Use llama.cpp SYCL/Vulkan or IPEX-LLM."
+    },
+    {
+      "slug": "intel-arc-b580-12gb",
+      "name": "Intel Arc B580 12 GB",
+      "vendor": "Intel",
+      "memory_gb": 12,
+      "memory_type": "GDDR6",
+      "bandwidth_gbps": 456,
+      "arch": "xe2",
+      "gpu_architecture": "Xe2 Battlemage",
+      "tdp_watts": 190,
+      "backend": "SYCL",
+      "notes": "Battlemage Xe2; requires Resizable BAR; llama.cpp Vulkan/SYCL."
+    },
+    {
+      "slug": "intel-arc-pro-b50-16gb",
+      "name": "Intel Arc Pro B50 16 GB (SFF 70W)",
+      "vendor": "Intel",
+      "memory_gb": 16,
+      "memory_type": "GDDR6",
+      "bandwidth_gbps": 224,
+      "arch": "xe2",
+      "gpu_architecture": "Xe2 Battlemage",
+      "tdp_watts": 70,
+      "backend": "SYCL",
+      "notes": "Low-profile 70W workstation Battlemage 16 GB; requires Resizable BAR and 70W PCIe slot power."
+    },
+    {
+      "slug": "intel-arc-pro-b60-24gb",
+      "name": "Intel Arc Pro B60 24 GB",
+      "vendor": "Intel",
+      "memory_gb": 24,
+      "memory_type": "GDDR6",
+      "bandwidth_gbps": 456,
+      "arch": "xe2",
+      "gpu_architecture": "Xe2 Battlemage",
+      "tdp_watts": 200,
+      "backend": "SYCL",
+      "notes": "24 GB Battlemage workstation card (dual-GPU 48 GB cards also exist); requires Resizable BAR; Linux/Windows SYCL/Vulkan."
+    },
+    {
+      "slug": "nvidia-dgx-spark-128gb",
+      "name": "NVIDIA DGX Spark (GB10 128 GB Unified)",
+      "vendor": "NVIDIA",
+      "memory_gb": 128,
+      "memory_type": "LPDDR5X Unified",
+      "bandwidth_gbps": 273,
+      "arch": "sm_121",
+      "compute_capability": "12.1",
+      "tdp_watts": 170,
+      "backend": "CUDA",
+      "supports_cuda13": true,
+      "supports_fp8": true,
+      "unified_memory": true,
+      "notes": "ARM64 Grace-Blackwell GB10 desktop appliance running DGX OS (Ubuntu Linux); 128 GB unified LPDDR5X (~110 GB usable for GPU) at 273 GB/s with native FP4/FP8. Great for 70B-200B MoE/FP4; decode speed bounded by 273 GB/s."
+    },
+    {
+      "slug": "nvidia-dgx-station-gb300-784gb",
+      "name": "NVIDIA DGX Station GB300 (784 GB Unified)",
+      "vendor": "NVIDIA",
+      "memory_gb": 784,
+      "memory_type": "HBM3e+LPDDR5X Unified",
+      "bandwidth_gbps": 8000,
+      "arch": "sm_100",
+      "compute_capability": "10.0",
+      "tdp_watts": 1500,
+      "backend": "CUDA",
+      "supports_cuda13": true,
+      "supports_fp8": true,
+      "unified_memory": true,
+      "notes": "Grace-Blackwell Ultra desktop supercomputer (288 GB HBM3e + 496 GB LPDDR5X coherent unified memory); runs full DeepSeek 671B FP8/FP4."
+    },
+    {
+      "slug": "amd-strix-halo-64gb",
+      "name": "AMD Ryzen AI Max+ 395 Strix Halo 64 GB Unified",
+      "vendor": "AMD",
+      "memory_gb": 64,
+      "memory_type": "LPDDR5X-8000 Unified",
+      "bandwidth_gbps": 256,
+      "arch": "gfx1151",
+      "gpu_architecture": "gfx1151",
+      "tdp_watts": 120,
+      "backend": "ROCm",
+      "unified_memory": true,
+      "notes": "Unified-memory mini-PC/laptop APU (Radeon 8060S RDNA3.5); up to ~48-56 GB allocatable to GPU via BIOS/Linux GTT. Ideal for MoE models (30B-A3B, 70B Q4) via llama.cpp Vulkan/ROCm."
+    },
+    {
+      "slug": "amd-strix-halo-128gb",
+      "name": "AMD Ryzen AI Max+ 395 Strix Halo 128 GB Unified",
+      "vendor": "AMD",
+      "memory_gb": 128,
+      "memory_type": "LPDDR5X-8000 Unified",
+      "bandwidth_gbps": 256,
+      "arch": "gfx1151",
+      "gpu_architecture": "gfx1151",
+      "tdp_watts": 120,
+      "backend": "ROCm",
+      "unified_memory": true,
+      "notes": "Framework Desktop / GMKtec EVO-X2 / HP Z2 Mini G1a; up to 96-112 GB allocatable to GPU on Linux (amdgpu GTT). Fits 70B-120B Q4 or 235B MoE; decode bounded by 256 GB/s."
+    },
+    {
+      "slug": "apple-m1-ultra-128gb",
+      "name": "Apple M1 Ultra 128 GB",
+      "vendor": "Apple",
+      "memory_gb": 128,
+      "memory_type": "unified",
+      "bandwidth_gbps": 800,
+      "arch": "apple",
+      "gpu_architecture": "Apple Silicon",
+      "tdp_watts": 120,
+      "backend": "Metal",
+      "unified_memory": true,
+      "notes": "macOS Metal / MLX / llama.cpp; ~96 GB default wired GPU limit (tunable via sysctl iogpu.wired_limit_mb). 800 GB/s unified bandwidth."
+    },
+    {
+      "slug": "apple-m2-ultra-192gb",
+      "name": "Apple M2 Ultra 192 GB",
+      "vendor": "Apple",
+      "memory_gb": 192,
+      "memory_type": "unified",
+      "bandwidth_gbps": 800,
+      "arch": "apple",
+      "gpu_architecture": "Apple Silicon",
+      "tdp_watts": 140,
+      "backend": "Metal",
+      "unified_memory": true,
+      "notes": "macOS Metal / MLX / llama.cpp; 800 GB/s unified bandwidth, fits 120B-235B MoE or 70B Q8."
+    },
+    {
+      "slug": "apple-m3-ultra-256gb",
+      "name": "Apple M3 Ultra 256 GB",
+      "vendor": "Apple",
+      "memory_gb": 256,
+      "memory_type": "unified",
+      "bandwidth_gbps": 800,
+      "arch": "apple",
+      "gpu_architecture": "Apple Silicon",
+      "tdp_watts": 160,
+      "backend": "Metal",
+      "unified_memory": true,
+      "notes": "macOS Metal / MLX / llama.cpp; 800 GB/s unified memory, fits DeepSeek 671B IQ2_XXS (~210 GB) in unified RAM!"
+    },
+    {
+      "slug": "apple-m3-ultra-512gb",
+      "name": "Apple M3 Ultra 512 GB",
+      "vendor": "Apple",
+      "memory_gb": 512,
+      "memory_type": "unified",
+      "bandwidth_gbps": 800,
+      "arch": "apple",
+      "gpu_architecture": "Apple Silicon",
+      "tdp_watts": 160,
+      "backend": "Metal",
+      "unified_memory": true,
+      "notes": "macOS Metal / MLX / llama.cpp; 800 GB/s unified memory, fits DeepSeek 671B Q4_K_M (~377 GB) entirely in unified RAM at ~15-20 tok/s!"
+    },
+    {
+      "slug": "jetson-orin-nano-8gb",
+      "name": "NVIDIA Jetson Orin Nano 8 GB",
+      "vendor": "NVIDIA",
+      "memory_gb": 8,
+      "memory_type": "LPDDR5 Unified",
+      "bandwidth_gbps": 102,
+      "arch": "sm_87",
+      "compute_capability": "8.7",
+      "tdp_watts": 25,
+      "backend": "CUDA",
+      "unified_memory": true,
+      "notes": "ARM64 Linux (JetPack); ~5.5 GB usable for models after OS. Runs 3B-7B Q4 in llama.cpp/MLC."
+    },
+    {
+      "slug": "jetson-agx-orin-64gb",
+      "name": "NVIDIA Jetson AGX Orin 64 GB",
+      "vendor": "NVIDIA",
+      "memory_gb": 64,
+      "memory_type": "LPDDR5 Unified",
+      "bandwidth_gbps": 204,
+      "arch": "sm_87",
+      "compute_capability": "8.7",
+      "tdp_watts": 60,
+      "backend": "CUDA",
+      "unified_memory": true,
+      "notes": "ARM64 Linux (JetPack); 64 GB unified at 204 GB/s, 60W edge box."
+    },
+    {
+      "slug": "jetson-agx-thor-128gb",
+      "name": "NVIDIA Jetson AGX Thor 128 GB",
+      "vendor": "NVIDIA",
+      "memory_gb": 128,
+      "memory_type": "LPDDR5X Unified",
+      "bandwidth_gbps": 273,
+      "arch": "sm_110",
+      "compute_capability": "11.0",
+      "tdp_watts": 130,
+      "backend": "CUDA",
+      "supports_cuda13": true,
+      "supports_fp8": true,
+      "unified_memory": true,
+      "notes": "Blackwell robotics/edge module; 128 GB unified LPDDR5X with native FP4/FP8."
+    },
+    {
+      "slug": "raspberry-pi-5-8gb",
+      "name": "Raspberry Pi 5 8 GB (ARM64 + Hailo NPU)",
+      "vendor": "Raspberry Pi",
+      "memory_gb": 8,
+      "memory_type": "LPDDR4X Unified",
+      "bandwidth_gbps": 34,
+      "arch": "arm64",
+      "gpu_architecture": "Cortex-A76",
+      "tdp_watts": 12,
+      "backend": "CPU",
+      "unified_memory": true,
+      "notes": "ARM64 Linux; CPU-only llama.cpp runs 1B-3B Q4 at ~5-15 tok/s. Note: Hailo-8 NPU is CNN/vision-focused (cannot run arbitrary GGUF LLMs); Hailo-10H supports small 1.5B-3B compiled LLMs only."
+    },
+    {
+      "slug": "steam-deck-16gb",
+      "name": "Valve Steam Deck 16 GB (RDNA2 Unified)",
+      "vendor": "AMD",
+      "memory_gb": 16,
+      "memory_type": "LPDDR5 Unified",
+      "bandwidth_gbps": 88,
+      "arch": "gfx1033",
+      "gpu_architecture": "gfx1033",
+      "tdp_watts": 15,
+      "backend": "Vulkan",
+      "unified_memory": true,
+      "notes": "SteamOS Linux handheld; use llama.cpp Vulkan backend for 3B-8B Q4 (~10-18 tok/s)."
+    },
+    {
+      "slug": "rog-ally-x-24gb",
+      "name": "ASUS ROG Ally X 24 GB (RDNA3 Unified)",
+      "vendor": "AMD",
+      "memory_gb": 24,
+      "memory_type": "LPDDR5X Unified",
+      "bandwidth_gbps": 120,
+      "arch": "gfx1103",
+      "gpu_architecture": "gfx1103",
+      "tdp_watts": 30,
+      "backend": "Vulkan",
+      "unified_memory": true,
+      "notes": "Windows/Bazzite Linux handheld; 24 GB unified LPDDR5X allows 12B-14B Q4 via llama.cpp Vulkan."
+    },
+    {
+      "slug": "playstation-5-homebrew",
+      "name": "Sony PlayStation 5 (16 GB GDDR6 — Locked Hypervisor)",
+      "vendor": "Sony",
+      "memory_gb": 16,
+      "memory_type": "GDDR6 Unified",
+      "bandwidth_gbps": 448,
+      "arch": "gfx1030",
+      "gpu_architecture": "Oberon RDNA2",
+      "tdp_watts": 200,
+      "backend": "Vulkan",
+      "unified_memory": true,
+      "notes": "Console hardware caveat: stock PS5 cannot run Linux/CUDA/ROCm due to locked hypervisor. Only early-firmware jailbroken PS5s running experimental Linux/Mesa can attempt llama.cpp Vulkan; PS4 Linux (8 GB GDDR5 GCN) can run small 3B-7B GGUF via Vulkan."
+    },
+    {
+      "slug": "snapdragon-x-elite-32gb",
+      "name": "Qualcomm Snapdragon X Elite 32 GB (Hexagon NPU)",
+      "vendor": "Qualcomm",
+      "memory_gb": 32,
+      "memory_type": "LPDDR5X Unified",
+      "bandwidth_gbps": 135,
+      "arch": "arm64",
+      "gpu_architecture": "Adreno + Hexagon NPU",
+      "tdp_watts": 45,
+      "backend": "CPU",
+      "unified_memory": true,
+      "notes": "Windows-on-ARM / Linux laptop; llama.cpp runs on ARM64 CPU/OpenCL/Vulkan (~10-20 tok/s for 7B-8B Q4). Hexagon NPU requires Qualcomm QNN/Genie compiled models, not raw GGUF."
+    },
+    {
+      "slug": "rk3588-orange-pi-5-16gb",
+      "name": "Rockchip RK3588 / Orange Pi 5 16 GB (6 TOPS NPU)",
+      "vendor": "Rockchip",
+      "memory_gb": 16,
+      "memory_type": "LPDDR4X Unified",
+      "bandwidth_gbps": 34,
+      "arch": "arm64",
+      "gpu_architecture": "RK3588 NPU",
+      "tdp_watts": 15,
+      "backend": "CPU",
+      "unified_memory": true,
+      "notes": "ARM64 Linux SBC; uses RKLLM SDK to run W8A8/W4A16 3B-7B models on the 6 TOPS NPU (~4-10 tok/s) or standard llama.cpp on CPU."
+    },
+    {
+      "slug": "google-coral-edge-tpu",
+      "name": "Google Coral Edge TPU (INT8 — Not LLM Capable)",
+      "vendor": "Google",
+      "memory_gb": 1,
+      "memory_type": "SRAM",
+      "bandwidth_gbps": 10,
+      "arch": "edgetpu",
+      "gpu_architecture": "Edge TPU",
+      "tdp_watts": 2,
+      "backend": "CPU",
+      "notes": "8 MB on-chip SRAM, INT8-only TFLite compiler. CANNOT run modern transformer LLMs — vision/audio CNN classification only."
+    },
+    {
+      "slug": "tenstorrent-wormhole-n300",
+      "name": "Tenstorrent Wormhole n300 (24 GB GDDR6)",
+      "vendor": "Tenstorrent",
+      "memory_gb": 24,
+      "memory_type": "GDDR6",
+      "bandwidth_gbps": 576,
+      "arch": "wormhole",
+      "gpu_architecture": "Tensix",
+      "tdp_watts": 160,
+      "backend": "TT-Metal",
+      "notes": "Linux PCIe AI accelerator (dual-chip 24 GB); runs TT-Metal / tt-vllm for supported Llama/Qwen/Mistral architectures, not raw CUDA/GGUF."
+    },
+    {
+      "slug": "dual-epyc-ddr5-12ch-cpu",
+      "name": "Dual AMD EPYC / Xeon AMX Server (12-Channel DDR5 CPU-Only)",
+      "vendor": "AMD",
+      "memory_gb": 512,
+      "memory_type": "DDR5-4800 12-Channel",
+      "bandwidth_gbps": 460,
+      "arch": "x86_64",
+      "gpu_architecture": "CPU AVX-512/AMX",
+      "tdp_watts": 400,
+      "backend": "CPU",
+      "unified_memory": true,
+      "notes": "Linux server CPU-only / MoE offload rig; 12-channel DDR5 delivers ~400-460 GB/s real bandwidth — runs DeepSeek 671B-A37B Q4 at ~10-18 tok/s via ik_llama.cpp or KTransformers!"
+    },
+    {
+      "slug": "rtx-3080-20gb-mod",
+      "name": "RTX 3080 20 GB (VRAM Mod)",
+      "vendor": "NVIDIA",
+      "memory_gb": 20,
+      "memory_type": "GDDR6X",
+      "bandwidth_gbps": 760,
+      "arch": "sm_86",
+      "compute_capability": "8.6",
+      "tdp_watts": 320,
+      "backend": "CUDA",
+      "supports_cuda13": true,
+      "notes": "Hardware-modded GA102 20 GB card (doubled VRAM chips + custom VBIOS); 760 GB/s Ampere bandwidth. Usually needs patched/unsigned driver on Windows or open-kernel-modules on Linux; great value for 24B-30B Q4!"
+    },
+    {
+      "slug": "rtx-3070-16gb-mod",
+      "name": "RTX 3070 16 GB (VRAM Mod)",
+      "vendor": "NVIDIA",
+      "memory_gb": 16,
+      "memory_type": "GDDR6",
+      "bandwidth_gbps": 448,
+      "arch": "sm_86",
+      "compute_capability": "8.6",
+      "tdp_watts": 220,
+      "backend": "CUDA",
+      "supports_cuda13": true,
+      "notes": "Hardware-modded 16 GB GDDR6 Ampere card (clamshell/doubled chips + custom VBIOS); check driver signing on Windows, works cleanly on Linux."
+    },
+    {
+      "slug": "rtx-3070m-16gb-frankenstein",
+      "name": "RTX 3070M / 4090M 16 GB (Frankenstein Laptop-on-Desktop)",
+      "vendor": "NVIDIA",
+      "memory_gb": 16,
+      "memory_type": "GDDR6",
+      "bandwidth_gbps": 448,
+      "arch": "sm_86",
+      "compute_capability": "8.6",
+      "tdp_watts": 150,
+      "backend": "CUDA",
+      "notes": "Chinese desktop PCB using salvaged laptop GPU die; requires community Frankenstein patched drivers (Windows) or open-gpu-kernel-modules tweak (Linux). Low power draw for 16 GB VRAM."
+    },
+    {
+      "slug": "rtx-4090d-48gb-mod",
+      "name": "RTX 4090D 48 GB (Blower VRAM Mod)",
+      "vendor": "NVIDIA",
+      "memory_gb": 48,
+      "memory_type": "GDDR6X",
+      "bandwidth_gbps": 1008,
+      "arch": "sm_89",
+      "compute_capability": "8.9",
+      "tdp_watts": 425,
+      "backend": "CUDA",
+      "supports_cuda13": true,
+      "supports_fp8": true,
+      "notes": "China-market Ada 4090D re-balled onto 48 GB double-sided blower PCB; 1 TB/s + FP8, standard drivers typically work, loud blower fan."
+    },
+    {
+      "slug": "rtx-3090-48gb-mod",
+      "name": "RTX 3090 48 GB (VRAM Mod)",
+      "vendor": "NVIDIA",
+      "memory_gb": 48,
+      "memory_type": "GDDR6X",
+      "bandwidth_gbps": 936,
+      "arch": "sm_86",
+      "compute_capability": "8.6",
+      "tdp_watts": 350,
+      "backend": "CUDA",
+      "supports_cuda13": true,
+      "notes": "Rare 48 GB modded GA102 (48 GB clamshell GDDR6X, effectively RTX A6000 memory on 3090 silicon); requires custom VBIOS and strong blower cooling."
+    },
+    {
+      "slug": "cmp-40hx-50hx-90hx-mining",
+      "name": "NVIDIA CMP 40HX / 50HX / 90HX (8-10 GB Mining Cards)",
+      "vendor": "NVIDIA",
+      "memory_gb": 10,
+      "memory_type": "GDDR6X",
+      "bandwidth_gbps": 760,
+      "arch": "sm_86",
+      "compute_capability": "8.6",
+      "tdp_watts": 320,
+      "backend": "CUDA",
+      "notes": "Mining-only Turing/Ampere cards (no display outputs, often PCIe 1.1 x4 bandwidth limit). Require patched drivers or Linux; avoid CPU/RAM offload due to slow PCIe link."
+    },
+    {
+      "slug": "tesla-v100-sxm2-pcie-adapter-32gb",
+      "name": "Tesla V100 32 GB SXM2 (with PCIe Adapter Board)",
+      "vendor": "NVIDIA",
+      "memory_gb": 32,
+      "memory_type": "HBM2",
+      "bandwidth_gbps": 900,
+      "arch": "sm_70",
+      "compute_capability": "7.0",
+      "tdp_watts": 300,
+      "backend": "CUDA",
+      "notes": "SXM2 mezzanine module on third-party PCIe x16 carrier board; cheap 32 GB HBM2 (900 GB/s) but needs custom heatsink/waterblock + high-current 12V power + Above 4G Decoding."
+    },
+    {
+      "slug": "amd-bc-250-16gb",
+      "name": "AMD BC-250 (PlayStation 5 Oberon APU Mining Board, 16 GB Unified)",
+      "vendor": "AMD",
+      "memory_gb": 16,
+      "memory_type": "GDDR6 Unified",
+      "bandwidth_gbps": 448,
+      "arch": "gfx1013",
+      "gpu_architecture": "Oberon RDNA2",
+      "tdp_watts": 150,
+      "backend": "Vulkan",
+      "unified_memory": true,
+      "notes": "Cult-favorite cheap (~£80-120) PS5-APU mining board running Linux (Fedora/Ubuntu/Bazzite) with Mesa RADV Vulkan! Runs 12B-14B Q4 GGUF via llama.cpp Vulkan at ~25-35 tok/s; needs custom fan shroud + BIOS VRAM split tweak."
+    },
+    {
+      "slug": "radeon-pro-w7900-48gb",
+      "name": "AMD Radeon PRO W7900 48 GB",
+      "vendor": "AMD",
+      "memory_gb": 48,
+      "memory_type": "GDDR6 ECC",
+      "bandwidth_gbps": 864,
+      "arch": "gfx1100",
+      "gpu_architecture": "gfx1100",
+      "tdp_watts": 295,
+      "backend": "ROCm",
+      "notes": "RDNA3 Workstation 48 GB ECC; Linux ROCm 6+ and Vulkan, fits 70B Q4 on one card."
+    },
+    {
+      "slug": "radeon-pro-w6800-32gb",
+      "name": "AMD Radeon PRO W6800 32 GB",
+      "vendor": "AMD",
+      "memory_gb": 32,
+      "memory_type": "GDDR6",
+      "bandwidth_gbps": 512,
+      "arch": "gfx1030",
+      "gpu_architecture": "gfx1030",
+      "tdp_watts": 250,
+      "backend": "ROCm",
+      "notes": "RDNA2 Workstation 32 GB; Linux ROCm/Vulkan."
+    },
+    {
+      "slug": "huawei-ascend-910b-64gb",
+      "name": "Huawei Ascend 910B 64 GB (CANN NPU)",
+      "vendor": "Huawei",
+      "memory_gb": 64,
+      "memory_type": "HBM2e",
+      "bandwidth_gbps": 1600,
+      "arch": "ascend910b",
+      "gpu_architecture": "Da Vinci NPU",
+      "tdp_watts": 400,
+      "backend": "CANN",
+      "notes": "Linux-only Huawei Ascend datacenter NPU using CANN toolkit (MindIE / vLLM-Ascend / llama.cpp CANN backend). Does NOT run CUDA or ROCm."
+    },
+    {
+      "slug": "huawei-ascend-310p-24gb",
+      "name": "Huawei Ascend 310P 24 GB (CANN Inference NPU)",
+      "vendor": "Huawei",
+      "memory_gb": 24,
+      "memory_type": "LPDDR4X",
+      "bandwidth_gbps": 204,
+      "arch": "ascend310p",
+      "gpu_architecture": "Da Vinci NPU",
+      "tdp_watts": 72,
+      "backend": "CANN",
+      "notes": "72W PCIe edge inference card using Huawei CANN; Linux-only."
+    },
+    {
+      "slug": "apple-ipad-pro-m4-16gb-ipados",
+      "name": "Apple iPad Pro M4 16 GB (iPadOS)",
+      "vendor": "Apple",
+      "memory_gb": 16,
+      "memory_type": "LPDDR5X Unified",
+      "bandwidth_gbps": 120,
+      "arch": "apple",
+      "gpu_architecture": "Apple Silicon",
+      "tdp_watts": 20,
+      "backend": "Metal",
+      "unified_memory": true,
+      "notes": "iPadOS/iOS strict per-app RAM jetsam limit (~10-12 GB usable on 16 GB iPad Pro; ~4-5 GB on 8 GB iPhones). Use PocketPal, MLX-Swift, or MLC-LLM for 3B-8B Q4 models."
+    },
+    {
+      "slug": "apple-iphone-16-pro-8gb-ios",
+      "name": "Apple iPhone 16 Pro / A18 Pro 8 GB (iOS)",
+      "vendor": "Apple",
+      "memory_gb": 8,
+      "memory_type": "LPDDR5X Unified",
+      "bandwidth_gbps": 60,
+      "arch": "apple",
+      "gpu_architecture": "Apple Silicon",
+      "tdp_watts": 8,
+      "backend": "Metal",
+      "unified_memory": true,
+      "notes": "iOS jetsam caps single-app RAM to ~4-5 GB. Runs 1B-3B Q4 SLMs (Phi-4-Mini, Qwen3-4B IQ3, Kokoro TTS) via MLX-Swift / PocketPal."
+    },
+    {
+      "slug": "android-snapdragon-8-elite-16gb",
+      "name": "Android Flagship (Snapdragon 8 Elite 16 GB)",
+      "vendor": "Qualcomm",
+      "memory_gb": 16,
+      "memory_type": "LPDDR5X Unified",
+      "bandwidth_gbps": 77,
+      "arch": "arm64",
+      "gpu_architecture": "Adreno 830 + Hexagon NPU",
+      "tdp_watts": 10,
+      "backend": "Vulkan",
+      "unified_memory": true,
+      "notes": "Android Termux + llama.cpp (CPU/Vulkan/OpenCL) or PocketPal runs 3B-8B Q4 SLMs at ~12-25 tok/s."
+    },
+    {
+      "slug": "cmp-170hx-10gb",
+      "name": "NVIDIA CMP 170HX 10 GB (Stock GA100 Mining)",
+      "vendor": "NVIDIA",
+      "memory_gb": 10,
+      "memory_type": "HBM2e",
+      "bandwidth_gbps": 1493,
+      "arch": "sm_80",
+      "compute_capability": "8.0",
+      "tdp_watts": 250,
+      "backend": "CUDA",
+      "notes": "Stock 10 GB GA100 mining card; PCIe 1.1 x4 bottleneck. Eligible for documented cmpunlocker 40 GB unlock (validate individual card HBM stability)."
+    },
+    {
+      "slug": "cmp-170hx-64gb-unlock",
+      "name": "NVIDIA CMP 170HX 64 GB (cmpunlocker Unlock)",
+      "vendor": "NVIDIA",
+      "memory_gb": 64,
+      "memory_type": "HBM2e",
+      "bandwidth_gbps": 1493,
+      "arch": "sm_80",
+      "compute_capability": "8.0",
+      "tdp_watts": 250,
+      "backend": "CUDA",
+      "notes": "Documented cmpunlocker firmware unlock on 8 GB stock CMP 170HX (source: lttlabs.com/articles/2026/09/12/cmp-170hx-cmpunlocker). Must run per-card memory stability test; remains PCIe 1.1 x4 so keep models 100% resident in HBM2e!"
+    },
+    {
+      "slug": "cmp-170hx-40gb-unlock",
+      "name": "NVIDIA CMP 170HX 40 GB (cmpunlocker Unlock)",
+      "vendor": "NVIDIA",
+      "memory_gb": 40,
+      "memory_type": "HBM2e",
+      "bandwidth_gbps": 1493,
+      "arch": "sm_80",
+      "compute_capability": "8.0",
+      "tdp_watts": 250,
+      "backend": "CUDA",
+      "notes": "Documented cmpunlocker firmware unlock on 10 GB stock CMP 170HX (source: lttlabs.com/articles/2026/09/12/cmp-170hx-cmpunlocker). Validate per-card HBM stability; PCIe 1.1 x4."
+    },
+    {
+      "slug": "cmp-170hx-80gb-claim",
+      "name": "NVIDIA CMP 170HX 80 GB (Unproven Claim — Do Not Recommend)",
+      "vendor": "NVIDIA",
+      "memory_gb": 80,
+      "memory_type": "HBM2e",
+      "bandwidth_gbps": 1493,
+      "arch": "sm_80",
+      "compute_capability": "8.0",
+      "tdp_watts": 250,
+      "backend": "CUDA",
+      "notes": "UNPROVEN / UNSTABLE: 80 GB unlock on CMP 170HX is theoretical and not proven stable; excluded from production recommendations."
+    },
+    {
+      "slug": "rtx-2080-ti-44gb-mod",
+      "name": "RTX 2080 Ti 44 GB (Custom PCB Mod)",
+      "vendor": "NVIDIA",
+      "memory_gb": 44,
+      "memory_type": "GDDR6",
+      "bandwidth_gbps": 616,
+      "arch": "sm_75",
+      "compute_capability": "7.5",
+      "tdp_watts": 250,
+      "backend": "CUDA",
+      "notes": "Special double-sided custom PCB VRAM mod; verify real accessible memory and driver stability per card."
+    },
+    {
+      "slug": "rtx-3080-ti-24gb-mod",
+      "name": "RTX 3080 Ti 24 GB (VRAM Mod)",
+      "vendor": "NVIDIA",
+      "memory_gb": 24,
+      "memory_type": "GDDR6X",
+      "bandwidth_gbps": 912,
+      "arch": "sm_86",
+      "compute_capability": "8.6",
+      "tdp_watts": 350,
+      "backend": "CUDA",
+      "supports_cuda13": true,
+      "notes": "Candidate VRAM-modded GA102 board; validate custom VBIOS and driver compatibility."
+    },
+    {
+      "slug": "rtx-2070-16gb-mod",
+      "name": "RTX 2070 16 GB (VRAM Mod)",
+      "vendor": "NVIDIA",
+      "memory_gb": 16,
+      "memory_type": "GDDR6",
+      "bandwidth_gbps": 448,
+      "arch": "sm_75",
+      "compute_capability": "7.5",
+      "tdp_watts": 175,
+      "backend": "CUDA",
+      "notes": "Candidate 16 GB Turing VRAM mod; independent validation needed."
+    },
+    {
+      "slug": "quadro-rtx-8000-48gb",
+      "name": "Quadro RTX 8000 48 GB",
+      "vendor": "NVIDIA",
+      "memory_gb": 48,
+      "memory_type": "GDDR6 ECC",
+      "bandwidth_gbps": 672,
+      "arch": "sm_75",
+      "compute_capability": "7.5",
+      "tdp_watts": 260,
+      "backend": "CUDA",
+      "notes": "Turing SM 7.5 48 GB workstation card; no BF16/FP8, works well with llama.cpp and FP16/GPTQ."
+    },
+    {
+      "slug": "rtx-pro-5000-blackwell-48gb",
+      "name": "RTX PRO 5000 Blackwell 48 GB",
+      "vendor": "NVIDIA",
+      "memory_gb": 48,
+      "memory_type": "GDDR7 ECC",
+      "bandwidth_gbps": 1344,
+      "arch": "sm_120",
+      "compute_capability": "12.0",
+      "tdp_watts": 300,
+      "backend": "CUDA",
+      "supports_cuda13": true,
+      "supports_fp8": true,
+      "notes": "Blackwell workstation 48 GB ECC GDDR7; native NVFP4/FP8."
+    },
+    {
+      "slug": "rtx-pro-4500-blackwell-32gb",
+      "name": "RTX PRO 4500 Blackwell 32 GB",
+      "vendor": "NVIDIA",
+      "memory_gb": 32,
+      "memory_type": "GDDR7 ECC",
+      "bandwidth_gbps": 896,
+      "arch": "sm_120",
+      "compute_capability": "12.0",
+      "tdp_watts": 200,
+      "backend": "CUDA",
+      "supports_cuda13": true,
+      "supports_fp8": true,
+      "notes": "Blackwell workstation 32 GB ECC GDDR7."
+    },
+    {
+      "slug": "rtx-pro-4000-blackwell-24gb",
+      "name": "RTX PRO 4000 Blackwell 24 GB",
+      "vendor": "NVIDIA",
+      "memory_gb": 24,
+      "memory_type": "GDDR7 ECC",
+      "bandwidth_gbps": 672,
+      "arch": "sm_120",
+      "compute_capability": "12.0",
+      "tdp_watts": 140,
+      "backend": "CUDA",
+      "supports_cuda13": true,
+      "supports_fp8": true,
+      "notes": "Single-slot 140W Blackwell workstation 24 GB ECC."
+    },
+    {
+      "slug": "rtx-5000-ada-32gb",
+      "name": "RTX 5000 Ada 32 GB",
+      "vendor": "NVIDIA",
+      "memory_gb": 32,
+      "memory_type": "GDDR6 ECC",
+      "bandwidth_gbps": 576,
+      "arch": "sm_89",
+      "compute_capability": "8.9",
+      "tdp_watts": 250,
+      "backend": "CUDA",
+      "supports_cuda13": true,
+      "supports_fp8": true,
+      "notes": "Ada workstation 32 GB ECC."
+    },
+    {
+      "slug": "rtx-4000-sff-ada-20gb",
+      "name": "RTX 4000 SFF Ada 20 GB (70W)",
+      "vendor": "NVIDIA",
+      "memory_gb": 20,
+      "memory_type": "GDDR6 ECC",
+      "bandwidth_gbps": 280,
+      "arch": "sm_89",
+      "compute_capability": "8.9",
+      "tdp_watts": 70,
+      "backend": "CUDA",
+      "supports_cuda13": true,
+      "supports_fp8": true,
+      "notes": "Low-profile 70W 20 GB SFF workstation card; verify SFF motherboard PCIe slot supplies full 70W."
+    },
+    {
+      "slug": "nvidia-a40-48gb",
+      "name": "NVIDIA A40 48 GB",
+      "vendor": "NVIDIA",
+      "memory_gb": 48,
+      "memory_type": "GDDR6 ECC",
+      "bandwidth_gbps": 696,
+      "arch": "sm_86",
+      "compute_capability": "8.6",
+      "tdp_watts": 300,
+      "backend": "CUDA",
+      "supports_cuda13": true,
+      "notes": "Passive datacenter Ampere 48 GB."
+    },
+    {
+      "slug": "nvidia-l4-24gb",
+      "name": "NVIDIA L4 24 GB (72W Low-Profile)",
+      "vendor": "NVIDIA",
+      "memory_gb": 24,
+      "memory_type": "GDDR6 ECC",
+      "bandwidth_gbps": 300,
+      "arch": "sm_89",
+      "compute_capability": "8.9",
+      "tdp_watts": 72,
+      "backend": "CUDA",
+      "supports_cuda13": true,
+      "supports_fp8": true,
+      "notes": "72W passive low-profile Ada 24 GB inference card."
+    },
+    {
+      "slug": "radeon-pro-vii-16gb",
+      "name": "AMD Radeon Pro VII 16 GB",
+      "vendor": "AMD",
+      "memory_gb": 16,
+      "memory_type": "HBM2",
+      "bandwidth_gbps": 1024,
+      "arch": "gfx906",
+      "gpu_architecture": "gfx906",
+      "tdp_watts": 250,
+      "backend": "Vulkan",
+      "notes": "Vega 20 gfx906 1 TB/s HBM2; verified community llama.cpp Vulkan benchmark (70.17 tok/s on Llama 7B Q4_0)."
+    },
+    {
+      "slug": "rx-9060-xt-16gb",
+      "name": "AMD RX 9060 XT 16 GB",
+      "vendor": "AMD",
+      "memory_gb": 16,
+      "memory_type": "GDDR6",
+      "bandwidth_gbps": 320,
+      "arch": "gfx1200",
+      "gpu_architecture": "gfx1200",
+      "tdp_watts": 160,
+      "backend": "ROCm",
+      "supports_fp8": true,
+      "notes": "RDNA4 16 GB budget card; Linux ROCm/Vulkan."
+    },
+    {
+      "slug": "rx-7800-xt-16gb",
+      "name": "AMD RX 7800 XT 16 GB",
+      "vendor": "AMD",
+      "memory_gb": 16,
+      "memory_type": "GDDR6",
+      "bandwidth_gbps": 624,
+      "arch": "gfx1101",
+      "gpu_architecture": "gfx1101",
+      "tdp_watts": 263,
+      "backend": "ROCm",
+      "notes": "RDNA3 16 GB GDDR6; Linux ROCm and Vulkan."
+    },
+    {
+      "slug": "instinct-mi325x-256gb",
+      "name": "AMD Instinct MI325X 256 GB",
+      "vendor": "AMD",
+      "memory_gb": 256,
+      "memory_type": "HBM3e",
+      "bandwidth_gbps": 6000,
+      "arch": "gfx942",
+      "gpu_architecture": "gfx942",
+      "tdp_watts": 1000,
+      "backend": "ROCm",
+      "supports_fp8": true,
+      "notes": "CDNA3 256 GB HBM3e at 6 TB/s."
+    },
+    {
+      "slug": "intel-max-1100-48gb",
+      "name": "Intel Data Center GPU Max 1100 48 GB",
+      "vendor": "Intel",
+      "memory_gb": 48,
+      "memory_type": "HBM2e",
+      "bandwidth_gbps": 1228,
+      "arch": "xe-hpc",
+      "gpu_architecture": "Ponte Vecchio",
+      "tdp_watts": 300,
+      "backend": "SYCL",
+      "notes": "PCIe 48 GB HBM2e Linux SYCL / IPEX-LLM accelerator."
+    },
+    {
+      "slug": "tenstorrent-blackhole-32gb",
+      "name": "Tenstorrent Blackhole 32 GB",
+      "vendor": "Tenstorrent",
+      "memory_gb": 32,
+      "memory_type": "GDDR6",
+      "bandwidth_gbps": 512,
+      "arch": "blackhole",
+      "gpu_architecture": "Tensix",
+      "tdp_watts": 300,
+      "backend": "TT-Metal",
+      "notes": "Next-gen Tenstorrent PCIe accelerator; Linux TT-Metal / tt-vllm."
+    },
+    {
+      "slug": "hailo-10h-npu",
+      "name": "Hailo-10H Generative AI NPU (8 GB)",
+      "vendor": "Hailo",
+      "memory_gb": 8,
+      "memory_type": "LPDDR4X",
+      "bandwidth_gbps": 68,
+      "arch": "hailo10h",
+      "gpu_architecture": "Hailo-10H",
+      "tdp_watts": 5,
+      "backend": "HailoRT",
+      "notes": "M.2 edge NPU for Raspberry Pi 5 / SBCs; runs compiled 1.5B-3B SLMs (unlike Hailo-8 which is vision/CNN-only)."
+    }
+  ],
+  "verified_benchmarks": []
+}

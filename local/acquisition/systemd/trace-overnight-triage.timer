@@ -1,0 +1,10 @@
+[Unit]
+Description=Run TRACE local triage overnight (04:30 local, clear of 02:00-03:00 WorkerB Codex window)
+
+[Timer]
+OnCalendar=*-*-* 04:30:00
+Persistent=false
+Unit=trace-overnight-triage.service
+
+[Install]
+WantedBy=timers.target

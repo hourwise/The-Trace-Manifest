@@ -1,0 +1,1 @@
+{"checks":["provenance_hash","candidate_identity","source_locator","not_admitted","freshness_unknown","reviewer_required"],"deterministic_candidates":1440,"failures":0,"validator_version":"local-ingest-p0.1"}

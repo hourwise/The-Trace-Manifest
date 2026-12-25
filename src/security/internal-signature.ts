@@ -2,9 +2,19 @@ import type { OperatorRole } from "./access-auth";
 
 export const INTERNAL_SIGNATURE_VERSION = "v1";
 
+/**
+ * `importer` is a dedicated machine role for the governed local knowledge
+ * import boundary only. It is deliberately not part of `OperatorRole`, so the
+ * human reader/publisher checks used by every other admin route and by the
+ * Access session cannot resolve an importer identity, and an importer signature
+ * is never valid authority anywhere else.
+ */
+export type MachineRole = "importer";
+export type InternalRequestRole = OperatorRole | MachineRole;
+
 export interface InternalRequestIdentity {
   operator: string;
-  role: OperatorRole;
+  role: InternalRequestRole;
   timestamp: string;
   nonce: string;
 }

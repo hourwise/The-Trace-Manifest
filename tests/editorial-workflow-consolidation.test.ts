@@ -451,7 +451,8 @@ function staticWorkflowTests(): void {
   assert.match(extractEngineSource, /LIMIT 50/);
 
   assert.match(reviewPage, /No canonical claims are currently mapped to this story\./);
-  assert.match(reviewPage, /Open deterministic claim extraction/);
+  // EDITORIAL-05: the no-claim state offers story-scoped extraction, not the queue.
+  assert.match(reviewPage, /Extract claims for this story/);
   assert.match(reviewPage, /\/admin\/extract-claims\?returnTo=/);
   assert.match(reviewPage, /data-governance-history/);
   assert.match(reviewPage, /details\.addEventListener\("toggle"/);

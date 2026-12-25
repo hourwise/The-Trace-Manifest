@@ -1,4 +1,5 @@
 /** KC-10D: reviewed immutable revisions for approved knowledge documents. */
+import { evaluateKnowledgeApprovalForContent, knowledgeEvidenceGuardStatement, materialSectionKeys } from "./knowledge-approval";
 
 export const KNOWLEDGE_REVISION_VERSION = "kc-10d-v1";
 
@@ -148,7 +149,7 @@ export async function reviewKnowledgeRevision(
   const revision = await db.prepare(`SELECT id, knowledge_document_id, revision_number, status, document_json FROM knowledge_document_revisions WHERE id = ?`).bind(input.revisionId).first<RevisionRow>();
   if (!revision) throw new KnowledgeRevisionError("revision_not_found", "Knowledge revision not found.", 404);
   if (revision.status !== "draft" && revision.status !== "needs_review") throw new KnowledgeRevisionError("revision_not_pending", "Revision is no longer awaiting review.", 409);
-  const document = await db.prepare("SELECT status, source_set_hash, evidence_status, review_after, hard_expiry FROM knowledge_documents WHERE id = ?").bind(revision.knowledge_document_id).first<{ status: string; source_set_hash: string | null; evidence_status: string; review_after: string | null; hard_expiry: string | null }>();
+  const document = await db.prepare("SELECT status, document_json, source_set_hash, evidence_status, review_after, hard_expiry FROM knowledge_documents WHERE id = ?").bind(revision.knowledge_document_id).first<{ status: string; document_json: string; source_set_hash: string | null; evidence_status: string; review_after: string | null; hard_expiry: string | null }>();
   if (!document || document.status !== "approved") throw new KnowledgeRevisionError("document_not_approved", "The current public document is no longer approved.", 409);
   const decision = input.decision === "approve" ? "approved" : "rejected";
   if (input.decision === "reject") {
@@ -159,6 +160,21 @@ export async function reviewKnowledgeRevision(
     if (Number(result[0]?.meta.changes ?? 0) !== 1) throw new KnowledgeRevisionError("revision_changed", "Revision changed before review was saved.", 409);
     return { revisionId: revision.id, decision, status: "rejected", knowledgeDocumentId: revision.knowledge_document_id };
   }
+  // 01R: approval is tied to the public version from which this proposal was
+  // made, not merely the version present when this review request began.
+  const proposalBase = await db.prepare(`SELECT prior_document_json, prior_source_set_hash, decision
+    FROM knowledge_revision_decisions WHERE revision_id = ?`).bind(revision.id)
+    .first<{ prior_document_json: string; prior_source_set_hash: string | null; decision: string | null }>();
+  try {
+    const prior: unknown = proposalBase && JSON.parse(proposalBase.prior_document_json);
+    if (!prior || typeof prior !== "object" || Array.isArray(prior) || proposalBase?.decision !== null) throw new Error("invalid_proposal_base");
+  } catch {
+    throw new KnowledgeRevisionError("revision_changed", "The revision proposal base is unavailable or invalid; nothing was published.", 409);
+  }
+  if (!proposalBase || proposalBase.prior_document_json !== document.document_json
+      || proposalBase.prior_source_set_hash !== document.source_set_hash) {
+    throw new KnowledgeRevisionError("revision_changed", "The revision was proposed against an obsolete public version. Reload and propose a current revision; nothing was published.", 409);
+  }
   let payload: KnowledgeRevisionPayload;
   try {
     const parsed = JSON.parse(revision.document_json) as Partial<KnowledgeRevisionPayload> & { version?: string };
@@ -168,18 +184,58 @@ export async function reviewKnowledgeRevision(
   } catch {
     throw new KnowledgeRevisionError("revision_payload_invalid", "Revision payload is invalid and cannot be published.", 409);
   }
-  const result = await db.batch([
-    db.prepare(`UPDATE knowledge_document_revisions SET status = 'approved' WHERE id = ? AND status IN ('draft','needs_review')`).bind(revision.id),
-    db.prepare(`UPDATE knowledge_documents SET
+  // CONTENT-READY-02A: the proposed content must pass the same reviewed-evidence
+  // gate as a first approval before it may replace the public version. A
+  // refusal writes nothing, so the approved public version stays as it was and
+  // the revision stays pending.
+  const gate = await evaluateKnowledgeApprovalForContent(db, revision.knowledge_document_id, payload.documentJson);
+  if (!gate.eligible) {
+    throw new KnowledgeRevisionError(
+      "knowledge_evidence_required",
+      gate.code === "material_claims_missing"
+        ? "The revision has no material statements with reviewed evidence; it cannot become the public version."
+        : `The revision's material section(s) ${gate.unresolvedSections.join(", ")} lack current reviewed evidence mappings; map them before approving.`,
+      409,
+    );
+  }
+  let result: D1Result[];
+  try {
+    result = await db.batch([
+      // The pending decision and current public version must still be the
+      // versions inspected above. A conditional UPDATE alone would allow the
+      // following document UPDATE to commit after a concurrent rejection.
+      db.prepare(`SELECT json(CASE WHEN EXISTS (
+        SELECT 1 FROM knowledge_document_revisions revision
+        JOIN knowledge_revision_decisions decision ON decision.revision_id = revision.id
+        JOIN knowledge_documents document ON document.id = revision.knowledge_document_id
+        WHERE revision.id = ? AND revision.status = ? AND revision.document_json = ?
+          AND decision.decision IS NULL AND document.status = 'approved'
+          AND document.document_json = ?
+          AND decision.prior_document_json = ? AND decision.prior_source_set_hash IS ?
+          AND document.document_json = decision.prior_document_json
+          AND document.source_set_hash IS decision.prior_source_set_hash
+      ) THEN '{}' ELSE 'knowledge_revision_changed' END)`)
+        .bind(revision.id, revision.status, revision.document_json, document.document_json,
+          proposalBase.prior_document_json, proposalBase.prior_source_set_hash),
+      // Aborts the batch if the evidence stopped qualifying after the gate check.
+      knowledgeEvidenceGuardStatement(db, revision.knowledge_document_id, materialSectionKeys(payload.documentJson)),
+      db.prepare(`UPDATE knowledge_document_revisions SET status = 'approved' WHERE id = ? AND status IN ('draft','needs_review')`).bind(revision.id),
+      db.prepare(`UPDATE knowledge_documents SET
       canonical_question = COALESCE(?, canonical_question), direct_answer = ?, detailed_explanation = ?, document_json = ?,
       source_set_hash = ?, evidence_status = COALESCE(?, evidence_status), review_after = ?, hard_expiry = ?, updated_at = datetime('now')
       WHERE id = ? AND status = 'approved'`)
       .bind(payload.canonicalQuestion ?? null, payload.directAnswer ?? null, payload.detailedExplanation ?? null, payload.documentJson,
         payload.sourceSetHash ?? document.source_set_hash, payload.evidenceStatus ?? document.evidence_status, payload.reviewAfter ?? document.review_after, payload.hardExpiry ?? document.hard_expiry, revision.knowledge_document_id),
-    db.prepare("UPDATE knowledge_revision_decisions SET decision = 'approved', reviewed_by = ?, reviewed_at = datetime('now'), review_note = ? WHERE revision_id = ? AND decision IS NULL").bind(input.reviewer, input.reviewNote ?? null, revision.id),
-  ]);
+      db.prepare("UPDATE knowledge_revision_decisions SET decision = 'approved', reviewed_by = ?, reviewed_at = datetime('now'), review_note = ? WHERE revision_id = ? AND decision IS NULL").bind(input.reviewer, input.reviewNote ?? null, revision.id),
+    ]);
+  } catch (error) {
+    if (error instanceof Error && /knowledge_revision_changed|knowledge_evidence_changed|malformed JSON/i.test(error.message)) {
+      throw new KnowledgeRevisionError("revision_changed", "The revision, public document or its evidence changed during approval; nothing was published.", 409);
+    }
+    throw error;
+  }
   // D1 counts trigger-written rows; knowledge_documents has a search-index update trigger.
-  if (Number(result[0]?.meta.changes ?? 0) !== 1 || Number(result[1]?.meta.changes ?? 0) < 1) throw new KnowledgeRevisionError("revision_changed", "Revision changed before review was saved.", 409);
+  if (Number(result[2]?.meta.changes ?? 0) !== 1 || Number(result[3]?.meta.changes ?? 0) < 1) throw new KnowledgeRevisionError("revision_changed", "Revision changed before review was saved.", 409);
   return { revisionId: revision.id, decision, status: "approved", knowledgeDocumentId: revision.knowledge_document_id };
 }
 

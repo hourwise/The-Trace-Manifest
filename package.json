@@ -12,7 +12,7 @@
     "deploy:worker": "wrangler deploy --config wrangler.worker.toml",
     "worker:dev": "wrangler dev --config wrangler.worker.toml --test-scheduled",
     "typecheck": "astro check && tsc --noEmit -p workers/tsconfig.json",
-    "test": "tsx workers/ingestion/__tests__/run-tests.ts && tsx tests/review-queue-contract.test.ts && tsx tests/editorial-evidence.test.ts && tsx tests/review-queue-performance-baseline.test.ts && tsx tests/review-queue-d1-limit.test.ts && tsx tests/stabilisation.test.ts && tsx tests/kc-11d-historical-continuity.test.ts && tsx tests/kc-11g-h.test.ts && tsx tests/ask-trace-deterministic-first.test.ts && tsx tests/source-identity-v2.test.ts && tsx tests/kc-03f-03g-document-upload-source-states.test.ts && tsx tests/kc-03h-pdf-private-capture.test.ts && tsx tests/public-evidence.test.ts && tsx tests/assertion-governance.test.ts && tsx tests/assertion-reviewer-governance.test.ts && tsx tests/assertion-governance-ui.test.ts && tsx tests/assertion-reviewer-governance-ui.test.ts && tsx tests/editorial-workflow-consolidation.test.ts && tsx tests/editorial-extraction-audit.test.ts && tsx tests/editorial-extraction-run-ledger.test.ts && tsx tests/editorial-extraction-audit-certification.test.ts && tsx tests/audit-production.test.ts && tsx tests/role-scripts.test.ts && tsx tests/knowledge-10-ask-suite.test.ts && tsx tests/inventory-backfill.test.ts && tsx tests/evidence-freshness-queue.test.ts && tsx tests/ask-replay-key.test.ts && tsx tests/evidence-library-governance.test.ts && tsx tests/freshness-reject-reason.test.ts && tsx tests/review-publish-role.test.ts && tsx tests/review-pending-workflow.test.ts && tsx tests/admin-page-write-boundaries.test.ts && tsx tests/admin-page-writes.test.ts && tsx tests/desk-held-transition.test.ts && tsx tests/desk-queue.test.ts && tsx tests/editorial-dedupe.test.ts && tsx tests/migration-0077.test.ts && tsx tests/review-source-visibility.test.ts && tsx tests/d1-trigger-changes.test.ts && tsx tests/withdrawn-story-pages.test.ts && npm run test:trace-v1-m2-bounded && tsx tests/capture-intake.test.ts",
+    "test": "tsx --test tests/technical-library.test.ts && tsx workers/ingestion/__tests__/run-tests.ts && tsx tests/review-queue-contract.test.ts && tsx tests/editorial-evidence.test.ts && tsx tests/review-queue-performance-baseline.test.ts && tsx tests/review-queue-d1-limit.test.ts && tsx tests/stabilisation.test.ts && tsx tests/kc-11d-historical-continuity.test.ts && tsx tests/kc-11g-h.test.ts && tsx tests/ask-trace-deterministic-first.test.ts && tsx tests/source-identity-v2.test.ts && tsx tests/kc-03f-03g-document-upload-source-states.test.ts && tsx tests/kc-03h-pdf-private-capture.test.ts && tsx tests/public-evidence.test.ts && tsx tests/assertion-governance.test.ts && tsx tests/assertion-reviewer-governance.test.ts && tsx tests/assertion-governance-ui.test.ts && tsx tests/assertion-reviewer-governance-ui.test.ts && tsx tests/editorial-workflow-consolidation.test.ts && tsx tests/editorial-extraction-audit.test.ts && tsx tests/editorial-extraction-run-ledger.test.ts && tsx tests/editorial-extraction-audit-certification.test.ts && tsx --test tests/editorial-05-story-extraction.test.ts && tsx tests/audit-production.test.ts && tsx tests/role-scripts.test.ts && tsx tests/knowledge-10-ask-suite.test.ts && tsx tests/inventory-backfill.test.ts && tsx tests/evidence-freshness-queue.test.ts && tsx tests/ask-replay-key.test.ts && tsx tests/evidence-library-governance.test.ts && tsx tests/freshness-reject-reason.test.ts && tsx tests/review-publish-role.test.ts && tsx tests/review-pending-workflow.test.ts && tsx tests/admin-page-write-boundaries.test.ts && tsx tests/admin-page-writes.test.ts && tsx tests/desk-held-transition.test.ts && tsx tests/desk-queue.test.ts && tsx tests/editorial-dedupe.test.ts && tsx tests/migration-0077.test.ts && tsx tests/review-source-visibility.test.ts && tsx tests/d1-trigger-changes.test.ts && tsx tests/withdrawn-story-pages.test.ts && npm run test:trace-v1-m2-bounded && tsx tests/capture-intake.test.ts && tsx --test tests/public-reviewer-name.test.ts tests/dossier-references.test.ts tests/draft-rules.test.ts tests/prefill-estimate.test.ts tests/evidence-grade.test.ts tests/feeds-trust.test.ts tests/preview-image.test.ts tests/living-evidence.test.ts tests/models-view.test.ts tests/knowledge-html.test.ts tests/published-story-guard.test.ts && npm run test:news-import:ci && npm run test:identity-maintenance && npm run test:scheduler-lease && npm run test:cron-config && npm run test:admin-jobs && npm run test:knowledge-import && npm run test:knowledge-import-hybrid",
     "test:security": "node scripts/security-check.mjs",
     "test:evidence-policy": "tsx scripts/evaluate-evidence-policy.ts",
     "test:knowledge-markdown": "tsx scripts/check-knowledge-markdown.ts",
@@ -20,6 +20,13 @@
     "preflight:trace-v1-m2": "tsx scripts/check-trace-v1-m2-contract.ts",
     "test:trace-v1-m2": "tsx tests/trace-v1-m2.test.ts",
     "test:trace-v1-m2-bounded": "tsx tests/trace-v1-m2-bounded-activation.test.ts",
+    "test:scheduler-lease": "tsx tests/cron-scheduler-lease.test.ts",
+    "test:cron-config": "tsx tests/cron-config-guard.test.ts",
+    "test:admin-jobs": "tsx tests/admin-jobs-ordering.test.ts",
+    "test:knowledge-import": "tsx --test tests/knowledge-import.test.ts",
+    "test:knowledge-import-hybrid": "tsx --test tests/knowledge-import-hybrid.test.ts",
+    "test:engram-matrix": "tsx --test tests/hardware-engram-matrix.test.ts",
+    "test:ask-engram": "tsx --test tests/ask-engram-integration.test.ts tests/ask-engram-compat.test.ts",
     "report:trace-v1-m1": "tsx scripts/trace-v1-m1-readiness.ts",
     "test:discovery-feeds": "tsx scripts/check-discovery-feeds.ts",
     "inventory:backfill": "node scripts/inventory-backfill.mjs",
@@ -31,14 +38,20 @@
     "audit:production": "node scripts/audit-production.mjs",
     "test:story-render": "tsx tests/story-page-render.test.ts",
     "test:review-render": "tsx tests/review-source-render.test.ts",
-    "ci": "npm run test:diff && npm run typecheck && npm test && npm run test:migrations && npm run test:security && npm run test:evidence-policy && npm run test:knowledge-markdown && npm run build && npm run test:story-render && npm run test:review-render"
+    "ci": "npm run test:diff && npm run typecheck && npm test && npm run test:migrations && npm run test:security && npm run test:evidence-policy && npm run test:knowledge-markdown && npm run build && npm run test:story-render && npm run test:review-render && npm run test:news-import:render:ci",
+    "test:identity-maintenance:runtime": "tsx --test tests/identity-maintenance-runtime.test.ts",
+    "test:identity-maintenance": "tsx --test tests/identity-maintenance.test.ts",
+    "generate:news-import": "node scripts/generate-news-import-runtime.mjs",
+    "test:news-import:ci": "node scripts/generate-news-import-runtime.mjs --check && tsx --test tests/news-import-ci.test.ts tests/news-import-boundary-ci.test.ts",
+    "test:news-import:render:ci": "tsx --test tests/news-import-render-ci.test.ts"
   },
   "dependencies": {
     "@astrojs/check": "^0.9.9",
     "@astrojs/cloudflare": "^12.6.13",
     "@astrojs/rss": "^4.0.0",
     "@astrojs/sitemap": "^3.0.0",
-    "astro": "^5.0.0"
+    "astro": "^5.0.0",
+    "sax": "1.6.0"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^5.20260712.1",

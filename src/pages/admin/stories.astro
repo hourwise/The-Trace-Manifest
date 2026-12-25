@@ -1,0 +1,161 @@
+---
+import AdminLayout from "../../layouts/AdminLayout.astro";
+import { sameOriginRequest } from "../../security/origin-policy";
+import {
+  captureManualArticle, createManualStory, loadManualStory, saveManualStory, publishManualStory,
+  MANUAL_EVIDENCE_STATES, readManualForm, type ManualStoryInput,
+} from "../../lib/server/manual-editorial";
+export const prerender = false;
+const actor = Astro.locals.operator;
+if (!actor) return new Response("Authentication required", { status: 401 });
+const env = Astro.locals.runtime.env;
+const isPublisher = actor.role === "publisher";
+const id = Number(Astro.url.searchParams.get("id"));
+let error = "";
+let message = Astro.url.searchParams.get("saved") === "1" ? "Story saved. This is the stored revision." : "";
+let attempted: ManualStoryInput | null = null;
+if (Astro.request.method === "POST") {
+  if (!isPublisher || !sameOriginRequest(Astro.request, env)) return new Response("Publisher permission and same-origin confirmation required", { status: 403 });
+  let form: URLSearchParams;
+  try { form = await readManualForm(Astro.request); } catch {
+    return new Response("The form exceeds 128 KiB or could not be read.", { status: 413 });
+  }
+  const value = (key: string) => form.get(key) ?? "";
+  try {
+    switch (value("action")) {
+      case "create": {
+        const created = await createManualStory(env.DB, actor, value("requestId"));
+        return Astro.redirect(`/admin/stories?id=${created}&saved=1`, 303);
+      }
+      case "capture": {
+        const article = await captureManualArticle(env, actor, value("url"), Number(value("sourceId")));
+        message = `${article.duplicate ? "Existing" : "New"} article #${article.id}: ${article.title}. Capture confirmed. Add its ID to the source list.`;
+        break;
+      }
+      case "save": {
+        attempted = {
+          id, expectedUpdatedAt: value("expectedUpdatedAt"), title: value("title"), summary: value("summary"),
+          articleText: value("articleText"), whyItMatters: value("whyItMatters"), imageUrl: value("imageUrl"),
+          topic: value("topic"), evidenceStatus: value("evidenceStatus"), state: value("state"),
+          articleIds: value("articleIds").trim() ? value("articleIds").split(",").map((item) => Number(item.trim())) : [],
+        };
+        await saveManualStory(env.DB, actor, attempted);
+        return Astro.redirect(`/admin/stories?id=${id}&saved=1`, 303);
+      }
+      case "publish": {
+        if (value("approved") !== "yes") throw new Error("Confirm that you reviewed this saved revision.");
+        const published = await publishManualStory(env.DB, actor, id, value("expectedUpdatedAt"));
+        return Astro.redirect(`/stories/${published.slug}`, 303);
+      }
+      default: throw new Error("Unknown editorial action.");
+    }
+  } catch (cause) {
+    Astro.response.status = 422;
+    error = cause instanceof Error ? cause.message : "The operation failed. Reopen the saved story before retrying.";
+  }
+}
+let story: Awaited<ReturnType<typeof loadManualStory>> | null = null;
+try { if (id > 0) story = await loadManualStory(env.DB, id); } catch (cause) {
+  error = cause instanceof Error ? cause.message : "Story unavailable.";
+}
+const before = Number(Astro.url.searchParams.get("before")) || Number.MAX_SAFE_INTEGER;
+const { results: storyPage } = await env.DB.prepare("SELECT id,title,publication_status,slug FROM story_clusters WHERE id<? ORDER BY id DESC LIMIT 51")
+  .bind(before)
+  .all<{ id: number; title: string; publication_status: string; slug: string | null }>();
+const stories = storyPage.slice(0, 50);
+const { results: sources } = await env.DB.prepare("SELECT id,name FROM sources WHERE active=1 ORDER BY name LIMIT 200")
+  .all<{ id: number; name: string }>();
+const { results: articles } = await env.DB.prepare(`SELECT fi.id,fi.title,fi.url,s.name
+  FROM feed_items fi JOIN sources s ON s.id=fi.source_id WHERE fi.ingestion_status NOT IN ('archived','rejected','duplicate')
+  ORDER BY fi.id DESC LIMIT 30`).all<{ id: number; title: string; url: string; name: string }>();
+const { results: attempts } = await env.DB.prepare(`SELECT submitted_url,state FROM editorial_candidates
+  WHERE intake_type='manual_url' AND created_by=? ORDER BY created_at DESC,id DESC LIMIT 20`)
+  .bind(actor.email).all<{ submitted_url: string; state: string }>();
+const editable = isPublisher && story && ["draft", "review"].includes(story.publication_status);
+const fields = attempted ?? (story ? {
+  title: story.title, summary: story.summary ?? "", articleText: story.editorial_analysis ?? "",
+  whyItMatters: story.why_it_matters ?? "", imageUrl: story.headline_image_url === "none" ? "" : story.headline_image_url ?? "", topic: story.topic ?? "",
+  evidenceStatus: story.evidence_status, state: story.publication_status, articleIds: story.articles.map((article) => article.id),
+} : null);
+---
+<AdminLayout title="Manual articles and stories — TRACE" description="Capture articles, save drafts and publish reviewed stories.">
+  <div class="wrap">
+    <h1>Manual articles and stories</h1>
+    <p><a href="/admin/desk">Desk</a> · <a href="/admin/review">Review queue</a> · <a href="/admin/stories">Story list</a></p>
+    {error && <p role="alert" class="card">{error} Previously saved content remains available.</p>}
+    {message && <p role="status" class="card">{message}</p>}
+    {!isPublisher && <p>Read-only access. A publisher saves and publishes stories.</p>}
+    {isPublisher && !story && <section class="card">
+      <h2>Add a news article</h2>
+      <p>Fetch one public HTML article from its registered publisher. New captures store metadata and a short excerpt. URLs with source or ref selectors fail visibly.</p>
+      <form method="post">
+        <input type="hidden" name="action" value="capture" />
+        <label>Original article URL <input name="url" type="url" required maxlength="2048" /></label>
+        <label>Publisher/source <select name="sourceId" required><option value="">Choose the publisher</option>
+          {sources.map((source) => <option value={source.id}>{source.name}</option>)}
+        </select></label>
+        <button type="submit" class="btn">Capture article</button>
+      </form>
+    </section>}
+    {story && fields ? <section class="card">
+      <h2>Story #{story.id} — {story.publication_status}</h2>
+      {!editable && <p>This story is read-only here. Use the established corrections/review workflow for published and retired material.</p>}
+      {story.slug && ["published", "withdrawn", "superseded"].includes(story.publication_status) && <p><a href={`/stories/${story.slug}`}>View public story</a></p>}
+      <form method="post">
+        <input type="hidden" name="action" value="save" />
+        <input type="hidden" name="expectedUpdatedAt" value={story.updated_at} />
+        <fieldset disabled={!editable}>
+          <label>Headline <input name="title" value={fields.title} required minlength="5" maxlength="200" /></label>
+          <label>Summary <textarea name="summary" maxlength="2000" rows="4">{fields.summary}</textarea></label>
+          <label>Article text / editorial analysis <textarea name="articleText" maxlength="8000" rows="12">{fields.articleText}</textarea></label>
+          <label>Why it matters <textarea name="whyItMatters" maxlength="1000" rows="3">{fields.whyItMatters}</textarea></label>
+          <label>Topic <input name="topic" value={fields.topic} maxlength="80" /></label>
+          <label>Headline image URL <input name="imageUrl" value={fields.imageUrl} type="url" /></label>
+          <label>Source article IDs (comma-separated, primary first) <input name="articleIds" value={fields.articleIds.join(", ")} /></label>
+          <label>Evidence assessment <select name="evidenceStatus">
+            {MANUAL_EVIDENCE_STATES.map((state) => <option value={state} selected={state === fields.evidenceStatus}>{state}</option>)}
+          </select></label>
+          <p>High-impact evidence changes require the existing Review Queue approval workflow.</p>
+          <label>Workflow state <select name="state">
+            <option value="draft" selected={fields.state === "draft"}>Draft</option>
+            <option value="review" selected={fields.state === "review"}>Review</option>
+          </select></label>
+          <button type="submit" class="btn">Save story</button>
+        </fieldset>
+      </form>
+      <h3>Stored source articles</h3>
+      {editable && <p><a href="/admin/stories" target="_blank" rel="noopener">Capture another article in a separate tab</a>, then add its ID above and save.</p>}
+      <ul>{story.articles.map((article) => <li>#{article.id} — <a href={article.url}>{article.title}</a> ({article.name})</li>)}</ul>
+      {editable && story.publication_status === "review" && <form method="post">
+        <input type="hidden" name="action" value="publish" />
+        <input type="hidden" name="expectedUpdatedAt" value={story.updated_at} />
+        <p>Save all edits before publishing. A reviewed summary, eligible evidence assessment and stored source are required.</p>
+        <label><input type="checkbox" name="approved" value="yes" required /> I reviewed this saved revision and its sources.</label>
+        <button type="submit" class="btn">Publish reviewed story</button>
+      </form>}
+    </section> : isPublisher && <form method="post" class="card">
+      <input type="hidden" name="action" value="create" />
+      <input type="hidden" name="requestId" value={crypto.randomUUID()} />
+      <button type="submit" class="btn">Create a draft story</button>
+    </form>}
+    <section class="card">
+      <h2>Recent source articles</h2>
+      <ul>{articles.map((article) => <li>#{article.id} — <a href={article.url}>{article.title}</a> ({article.name})</li>)}</ul>
+      {isPublisher && <><h2>Your recent manual intake</h2>
+        <ul>{attempts.map((attempt) => <li>{attempt.submitted_url} — {attempt.state}</li>)}</ul></>}
+      <h2>Existing stories</h2>
+      <form method="get">
+        <label>Open story ID <input name="id" type="number" min="1" required /></label>
+        <button type="submit" class="btn">Open story</button>
+      </form>
+      <ul>{stories.map((item) => <li><a href={`/admin/stories?id=${item.id}`}>#{item.id} — {item.title}</a> ({item.publication_status})</li>)}</ul>
+      {storyPage.length > 50 && <a href={`/admin/stories?before=${stories[stories.length - 1].id}`}>Older stories</a>}
+    </section>
+  </div>
+</AdminLayout>
+<style>
+  section, form.card { margin-block: 1.5rem; }
+  label { display: block; margin-block: 1rem; }
+  input:not([type=checkbox]), textarea, select { display: block; width: 100%; margin-top: .4rem; }
+  fieldset { border: 0; padding: 0; }
+</style>

@@ -10,6 +10,9 @@ export interface Props {
 
 const { title, description, ogImage } = Astro.props;
 const currentSection = resolveAdminSection(Astro.url.pathname);
+const publishSection = Astro.url.pathname === "/admin/publish" || Astro.url.pathname.startsWith("/admin/publish/");
+const librarySection = Astro.url.pathname.startsWith("/admin/library");
+const importsSection = Astro.url.pathname === "/admin/imports" || Astro.url.pathname.startsWith("/admin/imports/");
 ---
 
 <BaseLayout title={title} description={description} ogImage={ogImage}>
@@ -26,6 +29,25 @@ const currentSection = resolveAdminSection(Astro.url.pathname);
       <nav class="admin-shell__nav" aria-label="TRACE Admin workspace">
         <a
           class="admin-shell__nav-home"
+          href="/admin/publish"
+          aria-current={publishSection ? "page" : undefined}
+          style="border-left:3px solid #14b8a6;"
+        >
+          <span>Morning Desk</span>
+          <span class="admin-shell__nav-note">1-Click Publish or Archive</span>
+        </a>
+
+        <a
+          class="admin-shell__nav-home"
+          href="/admin/library"
+          aria-current={librarySection ? "page" : undefined}
+        >
+          <span>Technical Library</span>
+          <span class="admin-shell__nav-note">Approve or withdraw records</span>
+        </a>
+
+        <a
+          class="admin-shell__nav-home"
           href={ADMIN_OVERVIEW.href}
           aria-current={currentSection === ADMIN_OVERVIEW.id ? "page" : undefined}
         >
@@ -33,25 +55,44 @@ const currentSection = resolveAdminSection(Astro.url.pathname);
           <span class="admin-shell__nav-note">{ADMIN_OVERVIEW.description}</span>
         </a>
 
-        {ADMIN_NAV_GROUPS.map((group) => (
+        <details style="margin-top:0.75rem;" open={currentSection !== ADMIN_OVERVIEW.id && !publishSection && !librarySection}>
+          <summary class="admin-shell__nav-group-title" style="cursor:pointer;padding:0.35rem 0.5rem;">Advanced / Legacy Tools</summary>
+          {ADMIN_NAV_GROUPS.map((group) => (
+            <div class="admin-shell__nav-group">
+              <h2 class="admin-shell__nav-group-title">{group.label}</h2>
+              <ul class="admin-shell__nav-list">
+                {group.items.map((item) => (
+                  <li>
+                    <a
+                      class="admin-shell__nav-link"
+                      href={item.href}
+                      aria-current={currentSection === item.id ? "page" : undefined}
+                    >
+                      <span>{item.label}</span>
+                      <span class="admin-shell__nav-note">{item.description}</span>
+                    </a>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ))}
+
           <div class="admin-shell__nav-group">
-            <h2 class="admin-shell__nav-group-title">{group.label}</h2>
+            <h2 class="admin-shell__nav-group-title">Imports</h2>
             <ul class="admin-shell__nav-list">
-              {group.items.map((item) => (
-                <li>
-                  <a
-                    class="admin-shell__nav-link"
-                    href={item.href}
-                    aria-current={currentSection === item.id ? "page" : undefined}
-                  >
-                    <span>{item.label}</span>
-                    <span class="admin-shell__nav-note">{item.description}</span>
-                  </a>
-                </li>
-              ))}
+              <li>
+                <a
+                  class="admin-shell__nav-link"
+                  href="/admin/imports"
+                  aria-current={importsSection ? "page" : undefined}
+                >
+                  <span>Import Reviews</span>
+                  <span class="admin-shell__nav-note">Local-first import queue</span>
+                </a>
+              </li>
             </ul>
           </div>
-        ))}
+        </details>
       </nav>
 
       <div class="admin-shell__content">

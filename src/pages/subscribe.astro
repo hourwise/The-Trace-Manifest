@@ -1,0 +1,94 @@
+---
+import BaseLayout from "../layouts/BaseLayout.astro";
+export const prerender = false;
+const rssUrl = "https://thetracemanifest.com/rss/daily.xml";
+---
+
+<BaseLayout title="Subscribe — The Trace Manifest" description="Get the Sunday Weekly AI & Local-AI Digest by email, or plug into the live RSS feed built for readers and AI agents.">
+  <section class="section" style="max-width:720px;margin:0 auto;">
+    <p class="eyebrow">Briefing Dispatch</p>
+    <h1 class="h1" style="margin-top:0.35rem;">Subscribe to The Trace Manifest</h1>
+    <p class="lead" style="margin-top:0.75rem;">
+      Follow verified AI releases, new open-weight models &amp; quants, inference engine updates, and hardware compatibility changes — with zero hype and one-click unsubscribe.
+    </p>
+
+    <form id="subscribe-form" class="card" style="margin-top:1.5rem;padding:1.5rem;">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:0.75rem;flex-wrap:wrap;margin-bottom:0.75rem;">
+        <h2 class="h3" style="margin:0;">Weekly Email Digest</h2>
+        <span class="badge badge-confirmed">Sundays · 08:30 UK</span>
+      </div>
+      <p class="meta" style="margin:0 0 1rem;">
+        One curated Sunday briefing covering the week's published stories, open-weight model releases, and Local AI Engram updates.
+      </p>
+
+      <label for="sub-email" style="display:block;font-weight:600;margin-bottom:0.4rem;">Email address</label>
+      <div style="display:flex;gap:0.65rem;flex-wrap:wrap;">
+        <input id="sub-email" name="email" type="email" required placeholder="you@example.com" autocomplete="email"
+          style="flex:1 1 260px;padding:0.72rem 0.9rem;border-radius:var(--radius);border:1px solid var(--border);background:var(--surface-2);color:var(--text);font-size:1rem;" />
+        <button id="sub-submit" type="submit" class="btn btn-primary">Subscribe Weekly</button>
+      </div>
+
+      <p id="sub-status" class="meta" style="margin-top:0.9rem;display:none;"></p>
+    </form>
+
+    <section class="card" style="margin-top:1.25rem;padding:1.5rem;border-left:3px solid var(--accent-cyan);">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:0.75rem;flex-wrap:wrap;margin-bottom:0.6rem;">
+        <h2 class="h3" style="margin:0;">Live RSS Feed — For Readers &amp; AI Agents</h2>
+        <span class="badge badge-provisional">Real-time XML · No Auth</span>
+      </div>
+      <p class="meta" style="margin:0 0 1rem;line-height:1.55;">
+        Want daily or real-time updates without email? Subscribe in any RSS reader — or point your <strong>AI agent, research harness, or automation pipeline</strong> directly at our clean, evidence-linked XML feed.
+      </p>
+      <div style="display:flex;gap:0.6rem;align-items:center;flex-wrap:wrap;background:var(--surface-2);border:1px solid var(--border);border-radius:var(--radius);padding:0.65rem 0.85rem;">
+        <code id="rss-url-code" style="flex:1 1 260px;font-size:0.88rem;color:var(--accent-cyan);word-break:break-all;">{rssUrl}</code>
+        <button id="copy-rss-btn" type="button" class="btn btn-ghost" style="padding:0.42rem 0.75rem;font-size:0.85rem;">Copy URL</button>
+        <a href="/rss/daily.xml" class="btn btn-primary" style="padding:0.42rem 0.85rem;font-size:0.85rem;">Open RSS Feed &rarr;</a>
+      </div>
+      <p class="meta" style="margin:0.85rem 0 0;font-size:0.82rem;">
+        Updates automatically whenever new stories are published on the Evidence Desk.
+      </p>
+    </section>
+  </section>
+</BaseLayout>
+
+<script>
+  const form = document.getElementById("subscribe-form") as HTMLFormElement | null;
+  const emailEl = document.getElementById("sub-email") as HTMLInputElement | null;
+  const btn = document.getElementById("sub-submit") as HTMLButtonElement | null;
+  const statusEl = document.getElementById("sub-status") as HTMLElement | null;
+  const copyBtn = document.getElementById("copy-rss-btn") as HTMLButtonElement | null;
+  const rssCode = document.getElementById("rss-url-code") as HTMLElement | null;
+
+  copyBtn?.addEventListener("click", async () => {
+    const url = rssCode?.textContent?.trim() ?? "https://thetracemanifest.com/rss/daily.xml";
+    try {
+      await navigator.clipboard.writeText(url);
+      copyBtn.textContent = "Copied!";
+      setTimeout(() => { copyBtn.textContent = "Copy URL"; }, 1800);
+    } catch {
+      copyBtn.textContent = "Select & Copy";
+    }
+  });
+
+  form?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    if (!emailEl || !btn || !statusEl) return;
+    btn.disabled = true;
+    statusEl.style.display = "block";
+    statusEl.textContent = "Saving subscription…";
+    try {
+      const res = await fetch("/api/subscribe", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email: emailEl.value.trim(), frequency: "weekly" }),
+      });
+      const data = (await res.json()) as { ok?: boolean; message?: string; error?: string };
+      statusEl.textContent = res.ok ? (data.message ?? "Subscribed to the Sunday Weekly Digest.") : (data.error ?? "Unable to subscribe.");
+      if (res.ok) emailEl.value = "";
+    } catch {
+      statusEl.textContent = "Network error — please try again.";
+    } finally {
+      btn.disabled = false;
+    }
+  });
+</script>

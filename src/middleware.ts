@@ -2,6 +2,16 @@ import { defineMiddleware } from "astro:middleware";
 import { authenticateAccessRequest } from "./security/access-auth";
 
 export const onRequest = defineMiddleware(async (context, next) => {
+  // Canonical host: the apex domain is authoritative, www is permanently
+  // redirected (SEO canonical host policy). Query strings are preserved.
+  if (context.url.hostname === "www.thetracemanifest.com") {
+    const target = `https://thetracemanifest.com${context.url.pathname}${context.url.search}`;
+    return new Response(null, {
+      status: 301,
+      headers: { Location: target, "Cache-Control": "public, max-age=31536000" },
+    });
+  }
+
   if (!context.url.pathname.startsWith("/admin")) return next();
 
   const env = context.locals.runtime?.env;

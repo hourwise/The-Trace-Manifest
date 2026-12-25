@@ -15,6 +15,14 @@ npm run build
 
 `npm run ci` runs typechecking, regression tests, migration validation, security boundary checks, and the production build. The production dependency audit is a separate required gate so its network/reporting failure is distinguishable.
 
+Run the Git history scanner regression suite directly with Node. The suite uses disposable local repositories and needs no change to the package manifest.
+
+```text
+node --test tests/security-history-scan.test.mjs
+```
+
+Set `TRACE_HISTORY_STRESS=1` and add `--expose-gc` to include the clean and violating large-history fixture and its sampled Node RSS measurement.
+
 ## Coverage added by the stabilisation pass
 
 - Classification golden fixtures.

@@ -1,0 +1,15 @@
+[Unit]
+Description=TRACE local Workstation overnight triage (Production Morning Desk)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/Projects/TRACE/consolidate/local/acquisition
+Environment=PATH=%h/.nvm/versions/node/v24.22.3/bin:/usr/local/bin:/usr/bin:/bin
+Environment=TRACE_LOCAL_DATA_ROOT=/mnt/trace-data/local-acquisition
+Environment=TRACE_IMPORT_ENDPOINT=https://thetracemanifest.com/api/admin/knowledge/import
+Environment=TRACE_ENABLE_STAGE2_GLIMMER=1
+ExecStart=/usr/bin/bash %h/Projects/TRACE/consolidate/local/acquisition/overnight-run.sh
+StandardOutput=journal
+StandardError=journal

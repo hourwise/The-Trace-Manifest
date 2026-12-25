@@ -24,7 +24,9 @@ try {
              j.items_processed, j.items_created, j.items_rejected, j.items_skipped,
              j.error_message, j.outcome_detail, j.started_at, j.completed_at
       FROM ingestion_jobs j LEFT JOIN sources s ON s.id = j.source_id
-      ORDER BY j.created_at DESC LIMIT 100
+      -- id rises with created_at because jobs are only ever appended; ordering
+      -- by it keeps the newest 100 without sorting the whole job history.
+      ORDER BY j.id DESC LIMIT 100
     `).all<JobRow>().then((result) => result.results),
     db.prepare(`
       SELECT id, cron_expression, status, started_at, completed_at, items_processed,

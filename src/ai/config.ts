@@ -2,6 +2,9 @@ import type { TraceAIConfig, TraceModelId } from "./provider";
 
 export type TraceAIEnvironment = Partial<Record<
   | "DEEPSEEK_API_KEY"
+  | "OPENROUTER_API_KEY"
+  | "OPENROUTER_MODEL"
+  | "TRACE_AI_PROVIDER"
   | "TRACE_ENVIRONMENT"
   | "TRACE_ASK_MODE"
   | "TRACE_AI_PUBLIC_ENABLED"
@@ -78,7 +81,12 @@ export function buildConfig(runtimeEnv: TraceAIEnvironment = {}): TraceAIConfig 
   const askMode = askModeValue as TraceAskMode;
   const providerAIEnabled = editorialAIEnabled || scheduledJobsEnabled || (publicAskTraceEnabled && askMode === "provider");
   const production = env("TRACE_ENVIRONMENT") === "production";
-  const apiKey = env("DEEPSEEK_API_KEY");
+  const openrouterKey = env("OPENROUTER_API_KEY");
+  const deepseekKey = env("DEEPSEEK_API_KEY");
+  const requestedProvider = env("TRACE_AI_PROVIDER").toLowerCase();
+  const useOpenRouter = Boolean(openrouterKey) && (requestedProvider === "openrouter" || !deepseekKey);
+  const apiKey = useOpenRouter ? openrouterKey : deepseekKey;
+  const openrouterModel = env("OPENROUTER_MODEL") || "qwen/qwen3.7-flash";
 
   if (providerAIEnabled && !apiKey) throw new Error("TRACE AI is enabled but its provider secret is missing.");
   const pricingKeys: (keyof TraceAIEnvironment)[] = [
@@ -97,6 +105,8 @@ export function buildConfig(runtimeEnv: TraceAIEnvironment = {}): TraceAIConfig 
     globalKillSwitch: env("TRACE_AI_GLOBAL_KILL_SWITCH") === "true",
     provider: "deepseek",
     deepseekApiKey: apiKey,
+    useOpenRouter,
+    openrouterModel,
     publicModel: modelValue(env("TRACE_AI_PUBLIC_MODEL"), "deepseek-v4-flash"),
     editorialModel: modelValue(env("TRACE_AI_EDITORIAL_MODEL"), "deepseek-v4-pro"),
     modelAllowlist: ["deepseek-v4-flash", "deepseek-v4-pro"],

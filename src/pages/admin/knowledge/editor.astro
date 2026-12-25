@@ -1,0 +1,272 @@
+---
+// CONTENT-READY-02: manual Knowledge editor. Publisher-only.
+// Create, reopen and edit a document; see its revision history, references,
+// evidence-gate status; submit it for review; approve it through the existing
+// PATCH /api/admin/knowledge/approve; review a pending revision of a published
+// document through the existing PATCH /api/admin/knowledge/revisions.
+import AdminLayout from "../../../layouts/AdminLayout.astro";
+import { evaluateKnowledgeApproval, type KnowledgeApprovalGateResult } from "../../../lib/server/knowledge-approval";
+import { EVIDENCE_STATUSES, KNOWLEDGE_TYPES, fieldsFromDocument, type KnowledgeDraftFields } from "../../../lib/server/knowledge-authoring";
+import { listKnowledgeRevisionHistory, type KnowledgeRevisionHistoryEntry } from "../../../lib/server/knowledge-revisions";
+
+export const prerender = false;
+
+if (Astro.locals.operator?.role !== "publisher") return new Response("Forbidden", { status: 403 });
+
+const db = Astro.locals.runtime.env.DB as D1Database;
+const requestedId = new URL(Astro.request.url).searchParams.get("id") ?? "";
+
+interface DocumentRow {
+  id: string; status: string; visibility: string; canonical_question: string; section_slug: string; topic_slug: string | null;
+  knowledge_type: string; evidence_status: string; direct_answer: string | null; detailed_explanation: string | null;
+  document_json: string; review_after: string | null; hard_expiry: string | null; approved_by: string | null;
+  approved_at: string | null; created_by: string; created_at: string; updated_at: string; revision: number;
+}
+
+const sections = (await db.prepare("SELECT slug, name FROM editorial_sections ORDER BY sort_order, slug").all<{ slug: string; name: string }>()).results ?? [];
+const topics = (await db.prepare("SELECT slug, section_slug, name FROM editorial_topics ORDER BY section_slug, name").all<{ slug: string; section_slug: string; name: string }>()).results ?? [];
+
+let document: DocumentRow | null = null;
+let fields: KnowledgeDraftFields | null = null;
+let history: KnowledgeRevisionHistoryEntry[] = [];
+let sources: Array<{ source_reference: string; source_kind: string; admission_state: string }> = [];
+let gate: KnowledgeApprovalGateResult | null = null;
+let pendingRevision: { id: string; revision_number: number; change_summary: string | null; created_by: string } | null = null;
+
+if (requestedId) {
+  document = await db.prepare(`
+    SELECT kd.*, (SELECT COALESCE(MAX(revision_number), 0) FROM knowledge_document_revisions WHERE knowledge_document_id = kd.id) AS revision
+    FROM knowledge_documents kd WHERE kd.id = ?
+  `).bind(requestedId).first<DocumentRow>();
+  if (!document) return new Response("Knowledge document not found", { status: 404 });
+  fields = fieldsFromDocument(document);
+  history = await listKnowledgeRevisionHistory(db, { knowledgeDocumentId: document.id, limit: 50 });
+  sources = (await db.prepare("SELECT source_reference, source_kind, admission_state FROM knowledge_document_sources WHERE knowledge_document_id = ? ORDER BY source_reference").bind(document.id).all<{ source_reference: string; source_kind: string; admission_state: string }>()).results ?? [];
+  gate = await evaluateKnowledgeApproval(db, document.id);
+  pendingRevision = await db.prepare(`
+    SELECT id, revision_number, change_summary, created_by FROM knowledge_document_revisions
+    WHERE knowledge_document_id = ? AND status IN ('draft','needs_review') ORDER BY revision_number DESC LIMIT 1
+  `).bind(document.id).first();
+}
+
+const value = fields ?? {
+  title: "", section: sections[0]?.slug ?? "ai-agents", topic: null, knowledgeType: "explainer", evidenceStatus: "unverified",
+  directAnswer: "", detailedExplanation: "", limitations: "", uncertainty: "", references: [], reviewAfter: null, hardExpiry: null,
+};
+const referencesText = value.references.map((reference) => [reference.url, reference.label, reference.note].filter(Boolean).join(" | ")).join("\n");
+const isPublished = document?.status === "approved";
+const isPublic = isPublished && (document?.visibility === "public_knowledge" || document?.visibility === "public_guide");
+const editable = !document || ["draft", "needs_review", "approved"].includes(document.status);
+const label = (raw: string) => raw.replace(/_/g, " ");
+---
+
+<AdminLayout title={document ? `Edit: ${document.canonical_question} — TRACE Knowledge` : "New Knowledge document — TRACE Desk"} description="Author a TRACE Knowledge document.">
+  <div class="wrap" data-knowledge-editor data-document-id={document?.id ?? ""} data-revision={String(document?.revision ?? 0)} data-status={document?.status ?? "new"}>
+    <p class="meta"><a href="/admin/knowledge">&larr; Knowledge Builder</a></p>
+    <h1>{document ? "Edit Knowledge document" : "New Knowledge document"}</h1>
+
+    {document && (
+      <div class="card" data-document-state>
+        <p style="margin:0;">
+          <span class="badge" data-status-badge>{label(document.status)}</span>
+          <span class="badge">{label(document.visibility)}</span>
+          <span class="meta"> · revision {document.revision} · <code>{document.id}</code> · created by {document.created_by}</span>
+        </p>
+        {document.status === "draft" && <p class="meta" data-state-note>Draft. Internal only: not on public pages and not retrievable by Ask TRACE.</p>}
+        {document.status === "needs_review" && <p class="meta" data-state-note>Awaiting publisher review. Still internal. Saving an edit returns it to draft.</p>}
+        {isPublished && (
+          <p class="meta" data-state-note>
+            Published{document.approved_by ? ` by ${document.approved_by}` : ""}{document.approved_at ? ` on ${document.approved_at}` : ""}.
+            Edits become a reviewed revision; the public text changes only when that revision is approved.
+            {isPublic && <a href={`/knowledge/doc/${document.id}`} data-public-link> View public page</a>}
+          </p>
+        )}
+        {!editable && <p class="meta" data-state-note>This {label(document.status)} document cannot be edited here.</p>}
+      </div>
+    )}
+
+    {editable && (
+      <form class="card" id="knowledge-form" data-knowledge-form>
+        <label>Title (the question this document answers)
+          <input name="title" required minlength="5" maxlength="300" value={value.title} style="width:100%;" />
+        </label>
+        <div class="grid-3">
+          <label>Section
+            <select name="section">{sections.map((section) => <option value={section.slug} selected={section.slug === value.section}>{section.name}</option>)}</select>
+          </label>
+          <label>Topic (optional)
+            <select name="topic">
+              <option value="" selected={!value.topic}>— none —</option>
+              {topics.map((topic) => <option value={topic.slug} data-section={topic.section_slug} selected={topic.slug === value.topic}>{topic.name} ({topic.section_slug})</option>)}
+            </select>
+          </label>
+          <label>Type
+            <select name="knowledgeType">{KNOWLEDGE_TYPES.map((type) => <option value={type} selected={type === value.knowledgeType}>{label(type)}</option>)}</select>
+          </label>
+        </div>
+        <label>Evidence status (editor's assessment; reviewed at approval)
+          <select name="evidenceStatus">{EVIDENCE_STATUSES.map((status) => <option value={status} selected={status === value.evidenceStatus}>{label(status)}</option>)}</select>
+        </label>
+        <label>Direct answer (required)
+          <textarea name="directAnswer" rows="4" required minlength="10" style="width:100%;">{value.directAnswer}</textarea>
+        </label>
+        <label>Detailed explanation
+          <textarea name="detailedExplanation" rows="8" style="width:100%;">{value.detailedExplanation}</textarea>
+        </label>
+        <label>Important limitations
+          <textarea name="limitations" rows="3" style="width:100%;">{value.limitations}</textarea>
+        </label>
+        <label>What remains uncertain
+          <textarea name="uncertainty" rows="3" style="width:100%;">{value.uncertainty}</textarea>
+        </label>
+        <label>Source references (one per line: <code>URL | label | note</code>)
+          <textarea name="references" rows="4" style="width:100%;font-family:monospace;">{referencesText}</textarea>
+        </label>
+        <div class="grid-3">
+          <label>Review after <input name="reviewAfter" type="date" value={value.reviewAfter ?? ""} /></label>
+          <label>Hard expiry <input name="hardExpiry" type="date" value={value.hardExpiry ?? ""} /></label>
+          {document && <label>Change summary <input name="changeSummary" maxlength="500" placeholder="What changed?" /></label>}
+        </div>
+        <p style="display:flex;gap:0.5rem;flex-wrap:wrap;margin-bottom:0;">
+          <button type="submit" data-action="save">{isPublished ? "Propose revision" : document ? "Save draft" : "Create draft"}</button>
+          {document?.status === "draft" && <button type="button" data-action="submit">Submit for review</button>}
+        </p>
+      </form>
+    )}
+
+    <p id="editor-result" class="card meta" role="status" hidden></p>
+
+    {document && (
+      <>
+        <section class="card" data-gate>
+          <h2 style="font-size:1.05rem;margin-top:0;">Evidence gate</h2>
+          {gate?.eligible
+            ? <p data-gate-state="eligible">Every material section maps to reviewed evidence ({gate.eligibleSectionCount} section(s){gate.inferenceSections.length ? `, ${gate.inferenceSections.length} reviewed inference` : ""}).</p>
+            : <p data-gate-state="blocked">Not yet approvable: {gate?.code === "material_claims_missing" ? "no material statements found" : `unmapped section(s): ${gate?.unresolvedSections.join(", ")}`}. Map each section to an existing reviewed claim and accepted assertion in the <a href={`/admin/knowledge/mappings?id=${encodeURIComponent(document.id)}`} data-mapper-link>Evidence mapper</a>.</p>}
+          {document.status === "needs_review" && (
+            <p style="display:flex;gap:0.5rem;align-items:center;flex-wrap:wrap;">
+              <select id="approve-visibility"><option value="public_knowledge">Public knowledge</option><option value="public_guide">Public guide</option></select>
+              <button type="button" data-action="approve" disabled={!gate?.eligible}>Approve and publish</button>
+            </p>
+          )}
+        </section>
+
+        {pendingRevision && (
+          <section class="card" data-pending-revision={pendingRevision.id}>
+            <h2 style="font-size:1.05rem;margin-top:0;">Revision awaiting review</h2>
+            <p>Revision {pendingRevision.revision_number} by {pendingRevision.created_by}: {pendingRevision.change_summary}</p>
+            <p style="display:flex;gap:0.5rem;">
+              <button type="button" data-action="approve-revision" data-revision-id={pendingRevision.id}>Approve revision</button>
+              <button type="button" data-action="reject-revision" data-revision-id={pendingRevision.id}>Reject revision</button>
+            </p>
+          </section>
+        )}
+
+        <section class="card" data-sources>
+          <h2 style="font-size:1.05rem;margin-top:0;">Linked source references</h2>
+          {sources.length === 0 ? <p class="meta">None.</p> : (
+            <ul>{sources.map((source) => <li><code>{source.source_reference}</code> <span class="meta">{label(source.source_kind)} · {source.admission_state}</span></li>)}</ul>
+          )}
+          <p class="meta">Source references are string links classified against the source registry. They do not by themselves satisfy the evidence gate.</p>
+        </section>
+
+        <section class="card" data-history>
+          <h2 style="font-size:1.05rem;margin-top:0;">Version history</h2>
+          <table style="width:100%;font-size:0.85rem;border-collapse:collapse;">
+            <thead><tr><th align="left">Rev</th><th align="left">Kind</th><th align="left">Summary</th><th align="left">By</th><th align="left">At</th></tr></thead>
+            <tbody>
+              {history.map((entry) => (
+                <tr data-revision-row={entry.revisionNumber}>
+                  <td>{entry.revisionNumber}</td>
+                  <td>{entry.status === "superseded" ? "draft save" : `revision ${entry.status}`}{entry.decision ? ` (${entry.decision})` : ""}</td>
+                  <td>{entry.changeSummary}</td>
+                  <td>{entry.createdBy}</td>
+                  <td>{entry.createdAt}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </section>
+      </>
+    )}
+  </div>
+</AdminLayout>
+
+<script>
+  const root = document.querySelector<HTMLElement>("[data-knowledge-editor]");
+  const form = document.querySelector<HTMLFormElement>("#knowledge-form");
+  const result = document.querySelector<HTMLElement>("#editor-result");
+  const documentId = root?.dataset.documentId ?? "";
+  const revision = Number(root?.dataset.revision ?? "0");
+
+  function show(message: string) {
+    if (!result) return;
+    result.hidden = false;
+    result.textContent = message;
+  }
+
+  function fieldsFromForm(data: FormData) {
+    const references = String(data.get("references") ?? "").split("\n").map((line) => line.trim()).filter(Boolean).map((line) => {
+      const [url = "", label = "", note = ""] = line.split("|").map((part) => part.trim());
+      return { url, label, note };
+    });
+    const get = (name: string) => String(data.get(name) ?? "");
+    return {
+      title: get("title"), section: get("section"), topic: get("topic") || null, knowledgeType: get("knowledgeType"),
+      evidenceStatus: get("evidenceStatus"), directAnswer: get("directAnswer"), detailedExplanation: get("detailedExplanation"),
+      limitations: get("limitations"), uncertainty: get("uncertainty"), references,
+      reviewAfter: get("reviewAfter") || null, hardExpiry: get("hardExpiry") || null,
+    };
+  }
+
+  async function send(url: string, method: string, body: unknown): Promise<{ ok: boolean; data: Record<string, unknown> }> {
+    const response = await fetch(url, { method, credentials: "include", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    let data: Record<string, unknown> = {};
+    try { data = await response.json(); } catch { data = { error: `HTTP ${response.status}` }; }
+    return { ok: response.ok, data };
+  }
+
+  form?.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const data = new FormData(form);
+    const fields = fieldsFromForm(data);
+    const outcome = documentId
+      ? await send("/api/admin/knowledge/draft", "PUT", { id: documentId, expectedRevision: revision, changeSummary: String(data.get("changeSummary") ?? ""), fields })
+      : await send("/api/admin/knowledge/draft", "POST", { fields });
+    if (!outcome.ok) return show(`Not saved: ${String(outcome.data.error ?? "unknown error")}`);
+    show(outcome.data.mode === "revision_proposed" ? "Revision proposed; the published text is unchanged until it is approved." : "Saved.");
+    location.assign(`/admin/knowledge/editor?id=${encodeURIComponent(String(outcome.data.id))}`);
+  });
+
+  document.querySelector("[data-action=submit]")?.addEventListener("click", async () => {
+    const outcome = await send("/api/admin/knowledge/submit", "POST", { id: documentId, expectedRevision: revision });
+    if (!outcome.ok) return show(`Not submitted: ${String(outcome.data.error ?? "unknown error")}`);
+    location.reload();
+  });
+
+  document.querySelector("[data-action=approve]")?.addEventListener("click", async () => {
+    const picker = document.getElementById("approve-visibility") as { value?: string } | null;
+    const visibility = picker?.value || "public_knowledge";
+    const outcome = await send("/api/admin/knowledge/approve", "PATCH", { id: documentId, visibility });
+    if (!outcome.ok) return show(`Not approved: ${String(outcome.data.error ?? "unknown error")}`);
+    location.reload();
+  });
+
+  for (const decision of ["approve", "reject"] as const) {
+    const button = document.querySelector<HTMLButtonElement>(`[data-action=${decision}-revision]`);
+    button?.addEventListener("click", async () => {
+      const outcome = await send("/api/admin/knowledge/revisions", "PATCH", { revisionId: button.dataset.revisionId, decision });
+      if (!outcome.ok) return show(`Revision not ${decision}d: ${String(outcome.data.error ?? "unknown error")}`);
+      location.reload();
+    });
+  }
+</script>
+
+<style>
+label { display:block; margin-bottom:0.75rem; font-weight:600; font-size:0.9rem; }
+label input, label select, label textarea { display:block; margin-top:0.25rem; font-weight:400; }
+.grid-3 { display:grid; grid-template-columns:repeat(3, 1fr); gap:0.75rem; }
+@media (max-width:640px) { .grid-3 { grid-template-columns:1fr; } }
+.badge { display:inline-block; padding:0.15rem 0.5rem; border-radius:4px; font-size:0.75rem; border:1px solid var(--color-border); }
+section.card, div.card, form.card { margin-top:1rem; }
+</style>

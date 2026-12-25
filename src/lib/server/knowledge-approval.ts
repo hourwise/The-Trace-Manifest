@@ -48,8 +48,20 @@ export async function evaluateKnowledgeApproval(
       inferenceSections: [],
     };
   }
+  return evaluateKnowledgeApprovalForContent(db, knowledgeDocumentId, document.document_json);
+}
 
-  const materialClaims = materialClaimsFromDocument(document.document_json);
+/**
+ * CONTENT-READY-02A: the same gate applied to proposed content (a pending
+ * revision's `documentJson`) against the document's current reviewed mappings,
+ * before that content may become the public version.
+ */
+export async function evaluateKnowledgeApprovalForContent(
+  db: D1Database,
+  knowledgeDocumentId: string,
+  documentJson: string,
+): Promise<KnowledgeApprovalGateResult> {
+  const materialClaims = materialClaimsFromDocument(documentJson);
   const sectionKeys = [...new Set(materialClaims.map((claim) => claim.sectionKey).filter(Boolean))];
   if (sectionKeys.length === 0) {
     return {
@@ -143,4 +155,52 @@ function materialClaimsFromDocument(documentJson: string): Array<{ sectionKey: s
     // Malformed document JSON fails closed below.
   }
   return [];
+}
+
+/**
+ * CONTENT-READY-02A: a batch guard that aborts (json() of a non-JSON string
+ * raises) unless every listed section of the document still has a gate-eligible
+ * reviewed mapping, so evidence that turns stale or is withdrawn between the
+ * gate check and the write cannot be published. Same criteria as
+ * `evaluateKnowledgeApproval`.
+ */
+export function knowledgeEvidenceGuardStatement(
+  db: D1Database,
+  knowledgeDocumentId: string,
+  sectionKeys: readonly string[],
+): D1PreparedStatement {
+  const perSection = `(
+    EXISTS (
+      SELECT 1 FROM knowledge_document_claims kdc
+      JOIN knowledge_document_claim_assertions kda
+        ON kda.knowledge_document_id = kdc.knowledge_document_id
+       AND kda.section_key = kdc.section_key
+       AND kda.canonical_claim_id = kdc.canonical_claim_id
+      JOIN claim_assertions ca
+        ON ca.id = kda.claim_assertion_id
+       AND ca.canonical_claim_id = kda.canonical_claim_id
+       AND ca.reviewer_state = 'accepted'
+       AND ca.admission_state = 'admitted'
+       AND ca.freshness_state = 'current'
+       AND ca.evidence_treatment <> 'internal_synthesis'
+      WHERE kdc.knowledge_document_id = ? AND kdc.section_key = ?
+        AND kdc.reviewed_by IS NOT NULL AND kdc.reviewed_at IS NOT NULL
+    )
+    OR EXISTS (
+      SELECT 1 FROM knowledge_document_claims kdc
+      JOIN canonical_claims cc ON cc.id = kdc.canonical_claim_id
+      WHERE kdc.knowledge_document_id = ? AND kdc.section_key = ?
+        AND kdc.reviewed_by IS NOT NULL AND kdc.reviewed_at IS NOT NULL
+        AND kdc.relationship = 'inference_basis'
+        AND cc.claim_class IN ('editorial_synthesis', 'trace_manifest_inference')
+    )
+  )`;
+  const condition = sectionKeys.length === 0 ? "0" : sectionKeys.map(() => perSection).join(" AND ");
+  return db.prepare(`SELECT json(CASE WHEN ${condition} THEN '{}' ELSE 'knowledge_evidence_changed' END)`)
+    .bind(...sectionKeys.flatMap((sectionKey) => [knowledgeDocumentId, sectionKey, knowledgeDocumentId, sectionKey]));
+}
+
+/** The distinct material section keys of a document_json (for the batch guard). */
+export function materialSectionKeys(documentJson: string): string[] {
+  return [...new Set(materialClaimsFromDocument(documentJson).map((claim) => claim.sectionKey).filter(Boolean))];
 }

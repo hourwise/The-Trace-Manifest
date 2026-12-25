@@ -1,0 +1,295 @@
+---
+import BaseLayout from "../../layouts/BaseLayout.astro";
+
+export const prerender = false;
+
+const CLI_COMMAND = "curl -sSL https://thetracemanifest.com/scripts/trace-bench.py | python3 - --url http://127.0.0.1:8080/v1 --engine llama.cpp --submit";
+---
+
+<BaseLayout title="Submit a Local AI Benchmark — The Trace Manifest" description="Submit a standardized trace-bench.py JSON result or manually report your rig's local AI benchmark run to the community hub." currentNav="Benchmarks">
+  <div class="wrap" style="max-width:52rem;">
+    <nav class="meta" aria-label="Breadcrumb" style="margin-top:0.5rem;"><a href="/benchmarks">Benchmarks</a> &rsaquo; Submit</nav>
+    <h1 class="display h1" style="margin-top:0.4rem;">Submit Your Rig&rsquo;s Benchmark</h1>
+    <p class="lead" style="margin-top:0.65rem;">
+      Run <code>trace-bench.py</code> against any OpenAI-compatible endpoint, then paste the JSON below — or fill in the manual form.
+      Every submission is validated and checked against a deterministic physics gate before it appears on <a href="/benchmarks">/benchmarks</a>.
+    </p>
+
+    <div id="submit-result" class="card" role="status" aria-live="polite" style="display:none;margin-top:1.25rem;padding:1rem;"></div>
+
+    <div class="tabs" role="tablist" aria-label="Submission method" style="display:flex;gap:0.5rem;margin-top:1.5rem;flex-wrap:wrap;">
+      <button type="button" id="tab-cli" role="tab" aria-selected="true" aria-controls="panel-cli" class="btn btn-primary btn-sm">Paste trace-bench.py JSON</button>
+      <button type="button" id="tab-manual" role="tab" aria-selected="false" aria-controls="panel-manual" class="btn btn-secondary btn-sm">Manual Rig &amp; Benchmark Form</button>
+    </div>
+
+    <!-- Tab 1: Paste CLI JSON -->
+    <section id="panel-cli" role="tabpanel" aria-labelledby="tab-cli" class="card" style="margin-top:1rem;padding:1.25rem;">
+      <h2 class="h3" style="margin:0;">Paste <code>trace-bench.py</code> JSON</h2>
+      <p class="meta" style="margin-top:0.35rem;">One-line benchmark run (zero dependencies, MIT licensed):</p>
+      <pre style="margin-top:0.55rem;padding:0.65rem;background:var(--surface-2);border-radius:var(--radius);overflow-x:auto;font-size:0.8rem;"><code id="cli-command">{CLI_COMMAND}</code></pre>
+      <div style="margin-top:0.55rem;display:flex;gap:0.5rem;align-items:center;flex-wrap:wrap;">
+        <button type="button" id="copy-cli-command" class="btn btn-secondary btn-sm">Copy command</button>
+        <a class="meta" href="/scripts/trace-bench.py">Download trace-bench.py (MIT)</a>
+        <span class="meta" id="copy-status" aria-live="polite"></span>
+      </div>
+      <label for="cli-json" class="meta" style="display:block;font-weight:600;margin-top:1rem;margin-bottom:0.35rem;">Benchmark JSON payload</label>
+      <textarea id="cli-json" rows="13" spellcheck="false" placeholder='{"gpu_label":"NVIDIA GeForce RTX 3060","gpu_count":1,"vram_gib":12,"engine_slug":"llama-cpp","model_name":"Qwen3-8B-Q4_K_M","context_tokens":16384,"prefill_tps":1250.4,"decode_tps":42.8,"submission_mode":"cli_verified"}' style="width:100%;padding:0.7rem;border-radius:var(--radius);border:1px solid var(--border-strong);background:var(--surface-2);color:var(--text);font-family:var(--font-mono);font-size:0.82rem;"></textarea>
+      <div style="margin-top:0.75rem;display:flex;gap:0.6rem;align-items:center;flex-wrap:wrap;">
+        <button type="button" id="submit-cli" class="btn btn-primary">Submit CLI JSON</button>
+        <span class="meta">Recorded as <strong>CLI Verified</strong>. Any secrets in launch flags are stripped before storage.</span>
+      </div>
+    </section>
+
+    <!-- Tab 2: Manual form -->
+    <section id="panel-manual" role="tabpanel" aria-labelledby="tab-manual" class="card" style="display:none;margin-top:1rem;padding:1.25rem;">
+      <h2 class="h3" style="margin:0;">Manual Rig &amp; Benchmark Form</h2>
+      <p class="meta" style="margin-top:0.35rem;">No CLI? Report your rig and measured throughput here. Recorded as <strong>Self-Reported</strong> after the physics gate.</p>
+      <form id="manual-form" style="margin-top:1rem;display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:0.85rem;">
+        <div>
+          <label for="m-gpu-label" class="meta" style="display:block;font-weight:600;margin-bottom:0.25rem;">GPU model *</label>
+          <input id="m-gpu-label" name="gpu_label" required maxlength="120" placeholder="NVIDIA GeForce RTX 3060" style="width:100%;padding:0.5rem;border-radius:var(--radius);border:1px solid var(--border);background:var(--surface-2);color:var(--text);" />
+        </div>
+        <div>
+          <label for="m-gpu-count" class="meta" style="display:block;font-weight:600;margin-bottom:0.25rem;">GPU count *</label>
+          <input id="m-gpu-count" name="gpu_count" type="number" min="1" max="8" step="1" value="1" required style="width:100%;padding:0.5rem;border-radius:var(--radius);border:1px solid var(--border);background:var(--surface-2);color:var(--text);" />
+        </div>
+        <div>
+          <label for="m-vram" class="meta" style="display:block;font-weight:600;margin-bottom:0.25rem;">VRAM per GPU (GiB) *</label>
+          <input id="m-vram" name="vram_gib" type="number" min="0.1" max="4096" step="0.1" required placeholder="12" style="width:100%;padding:0.5rem;border-radius:var(--radius);border:1px solid var(--border);background:var(--surface-2);color:var(--text);" />
+        </div>
+        <div>
+          <label for="m-ram" class="meta" style="display:block;font-weight:600;margin-bottom:0.25rem;">System RAM (GiB)</label>
+          <input id="m-ram" name="system_ram_gib" type="number" min="1" max="4096" step="0.1" placeholder="64" style="width:100%;padding:0.5rem;border-radius:var(--radius);border:1px solid var(--border);background:var(--surface-2);color:var(--text);" />
+        </div>
+        <div>
+          <label for="m-ram-spec" class="meta" style="display:block;font-weight:600;margin-bottom:0.25rem;">RAM spec</label>
+          <input id="m-ram-spec" name="ram_spec" maxlength="80" placeholder="DDR5-6000" style="width:100%;padding:0.5rem;border-radius:var(--radius);border:1px solid var(--border);background:var(--surface-2);color:var(--text);" />
+        </div>
+        <div>
+          <label for="m-cpu" class="meta" style="display:block;font-weight:600;margin-bottom:0.25rem;">CPU model</label>
+          <input id="m-cpu" name="cpu_label" maxlength="120" placeholder="Ryzen 9 5950X" style="width:100%;padding:0.5rem;border-radius:var(--radius);border:1px solid var(--border);background:var(--surface-2);color:var(--text);" />
+        </div>
+        <div>
+          <label for="m-os" class="meta" style="display:block;font-weight:600;margin-bottom:0.25rem;">Operating system *</label>
+          <select id="m-os" name="os_family" required style="width:100%;padding:0.5rem;border-radius:var(--radius);border:1px solid var(--border);background:var(--surface-2);color:var(--text);">
+            <option value="linux">Linux</option>
+            <option value="windows">Windows</option>
+            <option value="macos">macOS</option>
+            <option value="bsd">BSD</option>
+            <option value="other">Other</option>
+          </select>
+        </div>
+        <div>
+          <label for="m-engine" class="meta" style="display:block;font-weight:600;margin-bottom:0.25rem;">Inference engine *</label>
+          <input id="m-engine" name="engine_slug" required list="engine-list" value="llama-cpp" placeholder="llama-cpp" style="width:100%;padding:0.5rem;border-radius:var(--radius);border:1px solid var(--border);background:var(--surface-2);color:var(--text);" />
+          <datalist id="engine-list">
+            <option value="llama-cpp"></option>
+            <option value="ik-llama-cpp"></option>
+            <option value="vllm"></option>
+            <option value="sglang"></option>
+            <option value="strata"></option>
+            <option value="project-maya"></option>
+            <option value="radiance"></option>
+            <option value="basalt"></option>
+            <option value="mlx"></option>
+          </datalist>
+        </div>
+        <div>
+          <label for="m-engine-version" class="meta" style="display:block;font-weight:600;margin-bottom:0.25rem;">Engine version / build</label>
+          <input id="m-engine-version" name="engine_version" maxlength="80" placeholder="b7200" style="width:100%;padding:0.5rem;border-radius:var(--radius);border:1px solid var(--border);background:var(--surface-2);color:var(--text);" />
+        </div>
+        <div>
+          <label for="m-model" class="meta" style="display:block;font-weight:600;margin-bottom:0.25rem;">Model name *</label>
+          <input id="m-model" name="model_name" required maxlength="160" placeholder="Qwen3-8B-Q4_K_M" style="width:100%;padding:0.5rem;border-radius:var(--radius);border:1px solid var(--border);background:var(--surface-2);color:var(--text);" />
+        </div>
+        <div>
+          <label for="m-quant" class="meta" style="display:block;font-weight:600;margin-bottom:0.25rem;">Quantisation format</label>
+          <input id="m-quant" name="quant_format" maxlength="40" placeholder="Q4_K_M" style="width:100%;padding:0.5rem;border-radius:var(--radius);border:1px solid var(--border);background:var(--surface-2);color:var(--text);" />
+        </div>
+        <div>
+          <label for="m-context" class="meta" style="display:block;font-weight:600;margin-bottom:0.25rem;">Context tokens *</label>
+          <input id="m-context" name="context_tokens" type="number" min="128" max="4194304" step="1" value="16384" required style="width:100%;padding:0.5rem;border-radius:var(--radius);border:1px solid var(--border);background:var(--surface-2);color:var(--text);" />
+        </div>
+        <div>
+          <label for="m-kv" class="meta" style="display:block;font-weight:600;margin-bottom:0.25rem;">KV cache quantisation</label>
+          <input id="m-kv" name="kv_quant" maxlength="24" placeholder="q8_0" style="width:100%;padding:0.5rem;border-radius:var(--radius);border:1px solid var(--border);background:var(--surface-2);color:var(--text);" />
+        </div>
+        <div>
+          <label for="m-prefill" class="meta" style="display:block;font-weight:600;margin-bottom:0.25rem;">Prefill tok/s *</label>
+          <input id="m-prefill" name="prefill_tps" type="number" min="0.01" max="50000" step="0.01" required placeholder="1250.4" style="width:100%;padding:0.5rem;border-radius:var(--radius);border:1px solid var(--border);background:var(--surface-2);color:var(--text);" />
+        </div>
+        <div>
+          <label for="m-decode" class="meta" style="display:block;font-weight:600;margin-bottom:0.25rem;">Decode tok/s *</label>
+          <input id="m-decode" name="decode_tps" type="number" min="0.01" max="2500" step="0.01" required placeholder="42.8" style="width:100%;padding:0.5rem;border-radius:var(--radius);border:1px solid var(--border);background:var(--surface-2);color:var(--text);" />
+        </div>
+        <div>
+          <label for="m-vram-used" class="meta" style="display:block;font-weight:600;margin-bottom:0.25rem;">VRAM used (GiB)</label>
+          <input id="m-vram-used" name="vram_used_gib" type="number" min="0" max="4096" step="0.1" placeholder="7.4" style="width:100%;padding:0.5rem;border-radius:var(--radius);border:1px solid var(--border);background:var(--surface-2);color:var(--text);" />
+        </div>
+        <div>
+          <label for="m-ram-used" class="meta" style="display:block;font-weight:600;margin-bottom:0.25rem;">System RAM used (GiB)</label>
+          <input id="m-ram-used" name="ram_used_gib" type="number" min="0" max="4096" step="0.1" placeholder="8.0" style="width:100%;padding:0.5rem;border-radius:var(--radius);border:1px solid var(--border);background:var(--surface-2);color:var(--text);" />
+        </div>
+        <div>
+          <label for="m-handle" class="meta" style="display:block;font-weight:600;margin-bottom:0.25rem;">Submitter handle (optional)</label>
+          <input id="m-handle" name="submitter_handle" maxlength="40" placeholder="public-handle" style="width:100%;padding:0.5rem;border-radius:var(--radius);border:1px solid var(--border);background:var(--surface-2);color:var(--text);" />
+        </div>
+        <div style="grid-column:1 / -1;">
+          <label for="m-flags" class="meta" style="display:block;font-weight:600;margin-bottom:0.25rem;">Launch flags</label>
+          <input id="m-flags" name="launch_flags" maxlength="1000" placeholder="-ngl 99 -fa on --cache-type-k q8_0 --port 8080" style="width:100%;padding:0.5rem;border-radius:var(--radius);border:1px solid var(--border);background:var(--surface-2);color:var(--text);font-family:var(--font-mono);font-size:0.82rem;" />
+          <p class="meta" style="margin-top:0.25rem;">Secrets and emails are stripped before storage. Never paste API keys or bearer tokens.</p>
+        </div>
+        <div style="grid-column:1 / -1;display:flex;gap:0.6rem;align-items:center;flex-wrap:wrap;">
+          <button type="submit" class="btn btn-primary">Submit Self-Reported Benchmark</button>
+          <span class="meta">Physics gate: impossible values are rejected; bandwidth outliers are flagged for review.</span>
+        </div>
+      </form>
+    </section>
+
+    <section class="card" style="margin-top:1.5rem;padding:1rem;">
+      <h2 class="h3" style="margin:0;">How auto-verification works</h2>
+      <ul class="meta" style="margin-top:0.5rem;padding-left:1.2rem;display:grid;gap:0.3rem;font-size:0.84rem;">
+        <li>Impossible values are rejected: <code>decode_tps</code> &le; 0 or &gt; 2500, <code>prefill_tps</code> &le; 0 or &gt; 50000, or claimed VRAM above 115% of installed VRAM.</li>
+        <li>Matched GPUs use bandwidth from <code>hardware_profiles</code>: decode within the rough theoretical ceiling is <code>auto_verified</code>; outliers are stored as <code>flagged_review</code> with sanity notes.</li>
+        <li>CLI submissions are labelled <strong>CLI Verified</strong>; form submissions are <strong>Self-Reported</strong>. Both pass the same deterministic gate.</li>
+      </ul>
+    </section>
+  </div>
+</BaseLayout>
+
+<script>
+  const tabCli = document.getElementById("tab-cli") as HTMLButtonElement | null;
+  const tabManual = document.getElementById("tab-manual") as HTMLButtonElement | null;
+  const panelCli = document.getElementById("panel-cli");
+  const panelManual = document.getElementById("panel-manual");
+  const resultEl = document.getElementById("submit-result");
+
+  function selectTab(which: "cli" | "manual") {
+    const cliActive = which === "cli";
+    tabCli?.setAttribute("aria-selected", String(cliActive));
+    tabManual?.setAttribute("aria-selected", String(!cliActive));
+    tabCli?.classList.toggle("btn-primary", cliActive);
+    tabCli?.classList.toggle("btn-secondary", !cliActive);
+    tabManual?.classList.toggle("btn-primary", !cliActive);
+    tabManual?.classList.toggle("btn-secondary", cliActive);
+    if (panelCli) panelCli.style.display = cliActive ? "" : "none";
+    if (panelManual) panelManual.style.display = cliActive ? "none" : "";
+  }
+
+  tabCli?.addEventListener("click", () => selectTab("cli"));
+  tabManual?.addEventListener("click", () => selectTab("manual"));
+
+  document.getElementById("copy-cli-command")?.addEventListener("click", async () => {
+    const command = document.getElementById("cli-command")?.textContent ?? "";
+    const status = document.getElementById("copy-status");
+    try {
+      await navigator.clipboard.writeText(command);
+      if (status) status.textContent = "Copied.";
+    } catch {
+      if (status) status.textContent = "Select the command above and copy it.";
+    }
+    setTimeout(() => { if (status) status.textContent = ""; }, 2500);
+  });
+
+  function showResult(html: string, tone: "ok" | "warn" | "error") {
+    if (!resultEl) return;
+    const border = tone === "ok" ? "var(--ev-confirmed)" : tone === "warn" ? "var(--ev-provisional)" : "var(--ev-disputed)";
+    resultEl.style.display = "block";
+    resultEl.style.borderLeft = `3px solid ${border}`;
+    resultEl.innerHTML = html;
+    resultEl.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  }
+
+  function escapeHtml(value: unknown) {
+    return String(value ?? "").replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+  }
+
+  async function submitPayload(payload: Record<string, unknown>, button: HTMLButtonElement | null) {
+    if (button) button.disabled = true;
+    try {
+      const response = await fetch("/api/benchmarks/submit", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      let data: any = null;
+      try { data = await response.json(); } catch { data = null; }
+      if (!response.ok || !data?.ok) {
+        showResult(`<strong>Submission rejected.</strong><p class="meta" style="margin-top:0.35rem;">${escapeHtml(data?.error ?? `HTTP ${response.status}`)}</p>`, "error");
+        return;
+      }
+      const verified = data.verification_status === "auto_verified";
+      const mode = payload.submission_mode === "cli_verified" ? "CLI Verified" : "Self-Reported";
+      showResult(
+        `<strong>${verified ? "Benchmark accepted &amp; auto-verified." : "Benchmark stored for human review (flagged)."}</strong>
+         <p class="meta" style="margin-top:0.35rem;">ID: <code>${escapeHtml(data.id)}</code> · Mode: ${mode} · Status: <code>${escapeHtml(data.verification_status)}</code></p>
+         ${data.sanity_notes ? `<p class="meta" style="margin-top:0.35rem;">${escapeHtml(data.sanity_notes)}</p>` : ""}
+         ${data.launch_flags_redacted ? `<p class="meta" style="margin-top:0.35rem;">Launch flags were sanitized: secrets/PII were removed before storage.</p>` : ""}
+         <p style="margin-top:0.6rem;"><a href="/benchmarks">View community benchmarks &rarr;</a></p>`,
+        verified ? "ok" : "warn",
+      );
+    } catch {
+      showResult(`<strong>Submission failed.</strong><p class="meta" style="margin-top:0.35rem;">Network error — please try again.</p>`, "error");
+    } finally {
+      if (button) button.disabled = false;
+    }
+  }
+
+  document.getElementById("submit-cli")?.addEventListener("click", () => {
+    const button = document.getElementById("submit-cli") as HTMLButtonElement | null;
+    const raw = (document.getElementById("cli-json") as HTMLTextAreaElement | null)?.value?.trim() ?? "";
+    if (!raw) {
+      showResult(`<strong>No JSON pasted.</strong><p class="meta" style="margin-top:0.35rem;">Run trace-bench.py and paste its JSON output here.</p>`, "error");
+      return;
+    }
+    let payload: any;
+    try {
+      payload = JSON.parse(raw);
+    } catch {
+      showResult(`<strong>Invalid JSON.</strong><p class="meta" style="margin-top:0.35rem;">Check for truncated or missing braces and try again.</p>`, "error");
+      return;
+    }
+    if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
+      showResult(`<strong>Invalid payload.</strong><p class="meta" style="margin-top:0.35rem;">The pasted JSON must be an object produced by trace-bench.py.</p>`, "error");
+      return;
+    }
+    if (!payload.submission_mode) payload.submission_mode = "cli_verified";
+    void submitPayload(payload, button);
+  });
+
+  const manualForm = document.getElementById("manual-form") as HTMLFormElement | null;
+  manualForm?.addEventListener("submit", (event) => {
+    event.preventDefault();
+    if (!manualForm.reportValidity()) return;
+    const formData = new FormData(manualForm);
+    const text = (key: string) => String(formData.get(key) ?? "").trim();
+    const number = (key: string) => {
+      const raw = text(key);
+      return raw === "" ? null : Number(raw);
+    };
+    const payload: Record<string, unknown> = {
+      gpu_label: text("gpu_label"),
+      gpu_count: number("gpu_count"),
+      vram_gib: number("vram_gib"),
+      system_ram_gib: number("system_ram_gib"),
+      ram_spec: text("ram_spec") || null,
+      cpu_label: text("cpu_label") || null,
+      os_family: text("os_family") || "linux",
+      engine_slug: text("engine_slug"),
+      engine_version: text("engine_version") || null,
+      model_name: text("model_name"),
+      quant_format: text("quant_format") || null,
+      context_tokens: number("context_tokens"),
+      kv_quant: text("kv_quant") || null,
+      prefill_tps: number("prefill_tps"),
+      decode_tps: number("decode_tps"),
+      vram_used_gib: number("vram_used_gib"),
+      ram_used_gib: number("ram_used_gib"),
+      launch_flags: text("launch_flags"),
+      submission_mode: "self_reported",
+      submitter_handle: text("submitter_handle") || null,
+    };
+    const button = manualForm.querySelector('button[type="submit"]') as HTMLButtonElement | null;
+    void submitPayload(payload, button);
+  });
+</script>

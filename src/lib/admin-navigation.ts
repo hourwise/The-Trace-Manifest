@@ -3,6 +3,7 @@ export type AdminSection =
   | "desk"
   | "review"
   | "social"
+  | "evidence"
   | "knowledge"
   | "extract-claims"
   | "ask"
@@ -44,6 +45,7 @@ export const ADMIN_NAV_GROUPS: AdminNavGroup[] = [
     id: "evidence-knowledge",
     label: "Evidence & Knowledge",
     items: [
+      { id: "evidence", label: "Evidence Follow-ups", href: "/admin/evidence", description: "Follow-up candidates and independent tests" },
       { id: "knowledge", label: "Knowledge Builder", href: "/admin/knowledge", description: "Structured TRACE knowledge" },
       { id: "extract-claims", label: "Extract Claims", href: "/admin/extract-claims", description: "Deterministic claim extraction" },
       { id: "ask", label: "Ask TRACE", href: "/admin/ask", description: "Governed evidence research" },

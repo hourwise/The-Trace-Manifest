@@ -1,0 +1,1053 @@
+---
+import BaseLayout from "../../layouts/BaseLayout.astro";
+export const prerender = false;
+
+interface HardwareRow {
+  slug: string;
+  name: string;
+  vendor: string;
+  arch: string;
+  vram_gib: number;
+  bandwidth_gbps: number;
+}
+
+interface CompatRow {
+  hardware_group: string;
+  hardware_arch: string;
+  engine_slug: string;
+  backend: string;
+  os_family: string;
+  status: string;
+  evidence_status: string;
+}
+
+const env = (Astro.locals.runtime?.env ?? {}) as { DB?: D1Database };
+let hardwareList: HardwareRow[] = [];
+let osList: Array<{ slug: string; name: string; family: string }> = [];
+let engineOptions: Array<{ slug: string; name: string }> = [];
+let compatRows: CompatRow[] = [];
+
+const NON_ENGINE_SLUGS = new Set([
+  "pi-agent", "opencode", "hermes-agent", "deepseek-harness", "codex-cli",
+  "goose-agent", "aider", "cline-roo-kilo", "openclaw", "open-terminal", "open-webui",
+  "llama-swap", "switchyard", "bifrost", "litellm",
+  "cuda-toolkit", "rocm-hip", "vulkan-compute", "huawei-cann", "zluda",
+  "intel-sycl-openvino", "directml", "tei-rag-stack", "blender-ai",
+]);
+
+if (env.DB) {
+  try {
+    hardwareList = (await env.DB.prepare("SELECT slug, name, vendor, arch, vram_gib, bandwidth_gbps FROM hardware_profiles ORDER BY vendor ASC, vram_gib DESC, name ASC").all<HardwareRow>()).results;
+    const allEngines = (await env.DB.prepare("SELECT slug, name FROM inference_engines ORDER BY name ASC").all<any>()).results;
+    engineOptions = allEngines.filter((e: any) => !NON_ENGINE_SLUGS.has(String(e.slug ?? "")));
+  } catch { /* ignore */ }
+  try {
+    osList = (await env.DB.prepare("SELECT slug, name, family FROM os_profiles ORDER BY family ASC, name ASC").all<any>()).results;
+  } catch { /* ignore */ }
+  try {
+    compatRows = (await env.DB.prepare("SELECT hardware_group, hardware_arch, engine_slug, backend, os_family, status, evidence_status FROM engine_hardware_compatibility ORDER BY hardware_group ASC, engine_slug ASC").all<CompatRow>()).results;
+  } catch { /* ignore */ }
+}
+
+const hardwareGroups = [...hardwareList.reduce((groups, hw) => {
+  const vendor = hw.vendor || "Other";
+  if (!groups.has(vendor)) groups.set(vendor, []);
+  groups.get(vendor)!.push(hw);
+  return groups;
+}, new Map<string, HardwareRow[]>()).entries()];
+
+// #1 Log-scaled SVG Scatter Plot coordinates (VRAM 4..1024 GiB vs Bandwidth 10..10000 GB/s)
+const W = 720, H = 310, PL = 56, PR = 20, PT = 18, PB = 38;
+const xPos = (vram: number) => {
+  const clamped = Math.max(4, Math.min(1024, vram));
+  return PL + ((Math.log2(clamped) - Math.log2(4)) / (Math.log2(1024) - Math.log2(4))) * (W - PL - PR);
+};
+const yPos = (bw: number) => {
+  const clamped = Math.max(10, Math.min(10000, bw));
+  return H - PB - ((Math.log10(clamped) - Math.log10(10)) / (Math.log10(10000) - Math.log10(10))) * (H - PT - PB);
+};
+const vendorColor = (v: string) => {
+  const l = v.toLowerCase();
+  if (l.includes("nvidia")) return "#76b900";
+  if (l.includes("amd")) return "#ef4444";
+  if (l.includes("apple")) return "#cbd5e1";
+  if (l.includes("intel")) return "#3b82f6";
+  return "#14b8a6";
+};
+const xTicks = [8, 16, 24, 32, 48, 64, 96, 128, 256, 512];
+const yTicks = [30, 100, 300, 1000, 3000, 8000];
+
+// #2 Engine x Architecture Compatibility Heatmap
+const heatmapEngines = ["llama-cpp", "ik-llama-cpp", "vllm", "radiance", "brilliance", "ninfer", "lapilli", "basalt", "basalt-ada", "project-maya", "mlx", "splash-omlx", "comfyui"];
+const archGroups = [...new Map(compatRows.map((r) => [r.hardware_arch, r.hardware_group])).entries()];
+const compatCell = (arch: string, eng: string) => compatRows.find((r) => r.hardware_arch === arch && r.engine_slug === eng);
+---
+
+<BaseLayout title="Hardware Rig Builder — The Trace Manifest" description="Deterministic local AI compatibility calculator: multi-GPU & mixed-vendor rig builder, VRAM vs. bandwidth map, engine heatmap, and copy-paste Launch Recipes." currentNav="Hardware">
+  <section class="section">
+    <div class="wrap">
+      <p class="kicker kicker-accent">TRACE Engram Matrix &middot; {hardwareList.length} Hardware Profiles</p>
+      <h1 class="display h1" style="margin-top:0.4rem;">Will It Run? Local AI Rig Builder</h1>
+      <p class="lead" style="margin-top:0.65rem;max-width:760px;">
+        Build a 1–4 GPU rig (identical, mixed same-vendor, or cross-vendor Vulkan), choose RAM, OS, and workload. Get deterministic VRAM/RAM fit bars, live topology compatibility, ranked models with combined benchmark scores, and copy-paste multi-GPU Launch Recipes.
+      </p>
+
+      <!-- Rig Builder Form -->
+      <form id="rig-form" class="card" style="margin-top:1.5rem;padding:1.5rem;display:grid;gap:1rem;">
+        <div>
+          <div style="display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap;gap:0.5rem;">
+            <label class="meta" style="font-weight:600;">GPU Slots (1–4)</label>
+            <div style="display:flex;gap:0.4rem;flex-wrap:wrap;align-items:center;">
+              <span class="meta" style="font-size:0.78rem;">Quick Rig Presets:</span>
+              <button type="button" class="preset-btn" data-preset="single-3060">Single 3060</button>
+              <button type="button" class="preset-btn" data-preset="dual-3090">2× 3090</button>
+              <button type="button" class="preset-btn" data-preset="mixed-cuda">4080 + 3090 (Mixed CUDA)</button>
+              <button type="button" class="preset-btn" data-preset="cross-vendor">R9700 + 4060 Ti (Vulkan)</button>
+            </div>
+          </div>
+          <div id="gpu-slots" class="gpu-slots" style="margin-top:0.55rem;display:grid;gap:0.55rem;">
+            <div class="gpu-slot-row" data-slot="1">
+              <span class="gpu-slot-index meta">Slot 1</span>
+              <select class="gpu-select" id="gpu-select-1" style="width:100%;padding:0.55rem;border-radius:var(--radius);border:1px solid var(--border);background:var(--surface-2);color:var(--text);">
+                {hardwareGroups.map(([vendor, rows]) => (
+                  <optgroup label={vendor}>
+                    {rows.map((h) => (
+                      <option
+                        value={h.slug}
+                        selected={h.slug === "rtx-3060-12gb"}
+                        data-vendor={h.vendor}
+                        data-arch={h.arch}
+                        data-vram={h.vram_gib}
+                        data-bandwidth={h.bandwidth_gbps}
+                      >{h.vendor} — {h.name} ({h.vram_gib} GB)</option>
+                    ))}
+                  </optgroup>
+                ))}
+              </select>
+              <button type="button" class="gpu-remove btn btn-secondary btn-sm" aria-label="Remove GPU slot" style="display:none;">×</button>
+            </div>
+          </div>
+          <div style="display:flex;gap:0.6rem;align-items:center;flex-wrap:wrap;margin-top:0.55rem;">
+            <button type="button" id="add-gpu-btn" class="btn btn-secondary btn-sm">+ Add GPU</button>
+            <span class="meta" style="font-size:0.78rem;">Up to 4 GPUs · mix vendors for Vulkan pooling</span>
+          </div>
+        </div>
+
+        <template id="gpu-slot-template">
+          <div class="gpu-slot-row">
+            <span class="gpu-slot-index meta">Slot</span>
+            <select class="gpu-select" style="width:100%;padding:0.55rem;border-radius:var(--radius);border:1px solid var(--border);background:var(--surface-2);color:var(--text);">
+              {hardwareGroups.map(([vendor, rows]) => (
+                <optgroup label={vendor}>
+                  {rows.map((h) => (
+                    <option
+                      value={h.slug}
+                      data-vendor={h.vendor}
+                      data-arch={h.arch}
+                      data-vram={h.vram_gib}
+                      data-bandwidth={h.bandwidth_gbps}
+                    >{h.vendor} — {h.name} ({h.vram_gib} GB)</option>
+                  ))}
+                </optgroup>
+              ))}
+            </select>
+            <button type="button" class="gpu-remove btn btn-secondary btn-sm" aria-label="Remove GPU slot">×</button>
+          </div>
+        </template>
+
+        <div id="multi-gpu-mode-wrap" style="display:none;">
+          <label class="meta" style="display:block;font-weight:600;margin-bottom:0.35rem;">Multi-GPU Mode</label>
+          <div class="mode-toggle" style="display:flex;gap:0.75rem;flex-wrap:wrap;">
+            <label class="mode-option" style="display:flex;align-items:center;gap:0.45rem;font-size:0.9rem;cursor:pointer;">
+              <input type="radio" name="multiGpuMode" value="pooled" checked />
+              <span>Pool GPUs (1 larger model split across cards)</span>
+            </label>
+            <label class="mode-option" style="display:flex;align-items:center;gap:0.45rem;font-size:0.9rem;cursor:pointer;">
+              <input type="radio" name="multiGpuMode" value="dedicated" />
+              <span>Dedicated Cards (Separate model per GPU)</span>
+            </label>
+          </div>
+        </div>
+
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:1rem;">
+          <div>
+            <label for="ram-select" class="meta" style="display:block;font-weight:600;margin-bottom:0.3rem;">System RAM (GiB)</label>
+            <select id="ram-select" style="width:100%;padding:0.55rem;border-radius:var(--radius);border:1px solid var(--border);background:var(--surface-2);color:var(--text);">
+              {[16, 32, 64, 96, 128, 192, 256, 512].map((r) => <option value={r} selected={r === 64}>{r} GB</option>)}
+            </select>
+          </div>
+
+          <div>
+            <label for="ram-bw-select" class="meta" style="display:block;font-weight:600;margin-bottom:0.3rem;">RAM Type &amp; Speed</label>
+            <select id="ram-bw-select" style="width:100%;padding:0.55rem;border-radius:var(--radius);border:1px solid var(--border);background:var(--surface-2);color:var(--text);">
+              <option value="20">DDR3-1600 (~20 GB/s)</option>
+              <option value="32">DDR4-2400 (~32 GB/s)</option>
+              <option value="45">DDR4-3200 (~45 GB/s)</option>
+              <option value="65">DDR5-4800 (~65 GB/s)</option>
+              <option value="85" selected>DDR5-6000 (~85 GB/s)</option>
+              <option value="100">DDR5-7200 (~100 GB/s)</option>
+              <option value="160">4-Ch DDR4/DDR5 (~160 GB/s)</option>
+              <option value="280">8-Ch EPYC / Threadripper (~280 GB/s)</option>
+              <option value="420">12-Ch EPYC SP5 DDR5 (~420 GB/s)</option>
+            </select>
+          </div>
+
+          <div>
+            <label for="os-select" class="meta" style="display:block;font-weight:600;margin-bottom:0.3rem;">Operating System</label>
+            <select id="os-select" style="width:100%;padding:0.55rem;border-radius:var(--radius);border:1px solid var(--border);background:var(--surface-2);color:var(--text);">
+              {osList.length > 0 ? osList.map((o) => <option value={o.family} selected={o.slug === "ubuntu-24-04"}>{o.name}</option>) : (
+                <>
+                  <option value="linux">Linux (Ubuntu / Debian / Arch)</option>
+                  <option value="windows">Windows 10 / 11</option>
+                  <option value="macos">macOS (Apple Silicon)</option>
+                </>
+              )}
+            </select>
+          </div>
+
+          <div>
+            <label for="engine-select" class="meta" style="display:block;font-weight:600;margin-bottom:0.3rem;">Inference Engine ({engineOptions.length})</label>
+            <select id="engine-select" style="width:100%;padding:0.55rem;border-radius:var(--radius);border:1px solid var(--border);background:var(--surface-2);color:var(--text);">
+              <option value="">Any / Best Matching Engine</option>
+              {engineOptions.map((e) => <option value={e.slug} data-base-label={e.name}>{e.name}</option>)}
+            </select>
+            <p id="engine-compat-note" class="meta" style="margin-top:0.3rem;font-size:0.76rem;"></p>
+          </div>
+
+          <div>
+            <label for="workload-select" class="meta" style="display:block;font-weight:600;margin-bottom:0.3rem;">Workload</label>
+            <select id="workload-select" style="width:100%;padding:0.55rem;border-radius:var(--radius);border:1px solid var(--border);background:var(--surface-2);color:var(--text);">
+              <option value="llm">LLM Chat &amp; Coding</option>
+              <option value="vlm">Vision-Language (VLM)</option>
+              <option value="embedding">RAG Embeddings &amp; Rerankers</option>
+              <option value="image">Image Generation (ComfyUI)</option>
+              <option value="video">Video Generation (ComfyUI)</option>
+              <option value="audio_tts">Audio TTS</option>
+              <option value="audio_asr">Audio Transcription (ASR)</option>
+              <option value="mesh_3d">3D Mesh (Blender / ComfyUI)</option>
+            </select>
+          </div>
+
+          <div style="display:flex;flex-direction:column;justify-content:flex-end;gap:0.5rem;">
+            <label style="display:flex;align-items:center;gap:0.45rem;font-size:0.9rem;cursor:pointer;">
+              <input id="ablit-check" type="checkbox" />
+              <span>Abliterated only</span>
+            </label>
+            <button type="submit" class="btn btn-primary">Check Compatibility</button>
+          </div>
+        </div>
+      </form>
+
+      <!-- Live Rig Summary Bar -->
+      <div id="rig-live-summary" class="card" style="margin-top:1.25rem;padding:1rem 1.15rem;display:flex;justify-content:space-between;align-items:center;gap:0.75rem;flex-wrap:wrap;">
+        <div>
+          <div class="meta" style="font-size:0.72rem;text-transform:uppercase;letter-spacing:0.05em;">Live Rig Summary</div>
+          <strong id="live-vram" style="font-size:1.05rem;">12 GiB VRAM</strong>
+          <span id="live-topology-badge" class="badge" style="margin-left:0.5rem;" title="e.g. Cross-Vendor · Vulkan --device Vulkan0,Vulkan1">Single · CUDA</span>
+        </div>
+        <div id="live-supported-engines" class="meta" style="font-size:0.78rem;"></div>
+      </div>
+
+      <!-- Live Rig Output + Complete Local Stack + #3 Segmented VRAM Fit Bars -->
+      <div id="rig-output" style="margin-top:1.5rem;display:none;">
+        <div id="rig-summary" class="card" style="padding:1.25rem;margin-bottom:1.25rem;"></div>
+        <div id="rig-stack" style="margin-bottom:1.25rem;"></div>
+        <div id="rig-recipes" style="margin-bottom:1.25rem;"></div>
+        <div id="rig-community" style="margin-bottom:1.25rem;"></div>
+        <div id="rig-dedicated" style="margin-bottom:1.25rem;"></div>
+        <div id="rig-models"></div>
+      </div>
+
+      <!-- #1 Interactive VRAM vs. Bandwidth Scatter Plot -->
+      {hardwareList.length > 0 && (
+        <div class="card" style="margin-top:2.25rem;padding:1.25rem;">
+          <div style="display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap;gap:0.5rem;">
+            <h2 class="h3">VRAM vs. Memory Bandwidth Landscape ({hardwareList.length} Profiles)</h2>
+            <div class="meta" style="display:flex;gap:0.75rem;flex-wrap:wrap;font-size:0.8rem;">
+              <span><span class="dot" style="background:#76b900;"></span>NVIDIA</span>
+              <span><span class="dot" style="background:#ef4444;"></span>AMD</span>
+              <span><span class="dot" style="background:#cbd5e1;"></span>Apple</span>
+              <span><span class="dot" style="background:#3b82f6;"></span>Intel</span>
+              <span><span class="dot" style="background:#14b8a6;"></span>Other / Edge</span>
+            </div>
+          </div>
+          <p class="meta" style="margin-top:0.25rem;font-size:0.85rem;">Log-scale plot · click any dot to load that hardware into GPU Slot 1 of the Rig Builder above.</p>
+          <div style="overflow-x:auto;margin-top:0.75rem;">
+            <svg viewBox={`0 0 ${W} ${H}`} style="width:100%;min-width:560px;height:auto;display:block;" role="img" aria-label="VRAM versus Memory Bandwidth scatter plot">
+              {yTicks.map((bw) => (
+                <g>
+                  <line x1={PL} y1={yPos(bw)} x2={W - PR} y2={yPos(bw)} stroke="currentColor" stroke-opacity="0.12" stroke-dasharray="3 3" />
+                  <text x={PL - 8} y={yPos(bw) + 4} text-anchor="end" font-size="10" fill="currentColor" opacity="0.65">{bw >= 1000 ? `${bw / 1000}T` : bw}</text>
+                </g>
+              ))}
+              {xTicks.map((v) => (
+                <g>
+                  <line x1={xPos(v)} y1={PT} x2={xPos(v)} y2={H - PB} stroke="currentColor" stroke-opacity="0.12" stroke-dasharray="3 3" />
+                  <text x={xPos(v)} y={H - PB + 15} text-anchor="middle" font-size="10" fill="currentColor" opacity="0.65">{v}G</text>
+                </g>
+              ))}
+              <text x={W / 2} y={H - 5} text-anchor="middle" font-size="11" fill="currentColor" opacity="0.75">Usable VRAM / Unified Memory (GiB, log scale)</text>
+              <text x="14" y={H / 2} text-anchor="middle" font-size="11" fill="currentColor" opacity="0.75" transform={`rotate(-90 14 ${H / 2})`}>Bandwidth (GB/s)</text>
+              {hardwareList.map((h) => (
+                <circle
+                  class="hw-dot"
+                  data-slug={h.slug}
+                  cx={xPos(h.vram_gib)}
+                  cy={yPos(h.bandwidth_gbps)}
+                  r="4.5"
+                  fill={vendorColor(h.vendor)}
+                  fill-opacity="0.82"
+                  stroke="#0b0f17"
+                  stroke-width="1"
+                  style="cursor:pointer;"
+                >
+                  <title>{`${h.vendor} ${h.name} — ${h.vram_gib} GiB @ ${h.bandwidth_gbps} GB/s (${h.arch})`}</title>
+                </circle>
+              ))}
+            </svg>
+          </div>
+        </div>
+      )}
+
+      <!-- #2 Engine x Hardware Compatibility Heatmap -->
+      {archGroups.length > 0 && (
+        <div class="card" style="margin-top:1.75rem;padding:1.25rem;">
+          <h2 class="h3">Engine &times; Hardware Compatibility Heatmap</h2>
+          <p class="meta" style="margin-top:0.25rem;font-size:0.85rem;">Live matrix from <code>engine_hardware_compatibility</code> ({compatRows.length} verified/documented routes).</p>
+          <div style="overflow-x:auto;margin-top:0.9rem;">
+            <table class="heatmap-table">
+              <thead>
+                <tr>
+                  <th>Architecture Family</th>
+                  {heatmapEngines.map((e) => <th><code>{e}</code></th>)}
+                </tr>
+              </thead>
+              <tbody>
+                {archGroups.map(([arch, label]) => (
+                  <tr>
+                    <td><strong>{label}</strong> <span class="meta">({arch})</span></td>
+                    {heatmapEngines.map((eng) => {
+                      const cell = compatCell(arch, eng);
+                      if (!cell) return <td class="hm-empty">—</td>;
+                      const cls = cell.status === "supported" ? "hm-ok" : (cell.status === "patched" || cell.status === "experimental") ? "hm-warn" : "hm-bad";
+                      return <td class={cls} title={`${cell.backend} on ${cell.os_family} (${cell.evidence_status})`}>{cell.status}</td>;
+                    })}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+    </div>
+  </section>
+</BaseLayout>
+
+<style>
+  .dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 4px; vertical-align: middle; }
+  .hw-dot:hover { r: 7; fill-opacity: 1; }
+  .heatmap-table { width: 100%; border-collapse: collapse; font-size: 0.82rem; }
+  .heatmap-table th, .heatmap-table td { border: 1px solid var(--border); padding: 0.45rem 0.55rem; text-align: center; }
+  .heatmap-table th:first-child, .heatmap-table td:first-child { text-align: left; }
+  .hm-ok { background: rgba(20, 184, 166, 0.2); color: #2dd4bf; font-weight: 600; }
+  .hm-warn { background: rgba(245, 158, 11, 0.2); color: #fbbf24; font-weight: 600; }
+  .hm-bad { background: rgba(239, 68, 68, 0.2); color: #f87171; font-weight: 600; }
+  .hm-empty { opacity: 0.35; }
+  .gpu-slot-row { display: flex; align-items: center; gap: 0.55rem; }
+  .gpu-slot-index { min-width: 3.4rem; font-size: 0.8rem; font-weight: 600; }
+  .preset-btn { font-size: 0.74rem; padding: 0.22rem 0.5rem; border-radius: 999px; border: 1px solid var(--border); background: var(--surface-2); color: var(--text); cursor: pointer; }
+  .preset-btn:hover { border-color: var(--accent-cyan, #14b8a6); }
+  .mode-option { background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--radius); padding: 0.55rem 0.7rem; }
+  :global(.fit-bar) { display: flex; height: 10px; background: var(--surface-2); border-radius: 4px; overflow: hidden; margin-top: 0.5rem; }
+  :global(.fit-w) { background: #14b8a6; }
+  :global(.fit-kv) { background: #f59e0b; }
+  :global(.fit-ram) { background: #8b5cf6; }
+  :global(.q-strip) { display: flex; flex-wrap: wrap; gap: 0.35rem; margin-top: 0.45rem; }
+  :global(.q-pill) { font-size: 0.72rem; padding: 0.14rem 0.42rem; border-radius: 4px; font-family: ui-monospace, SFMono-Regular, monospace; border: 1px solid transparent; }
+  :global(.q-ok) { background: rgba(20, 184, 166, 0.16); color: #2dd4bf; border-color: rgba(20, 184, 166, 0.35); }
+  :global(.q-tight) { background: rgba(245, 158, 11, 0.16); color: #fbbf24; border-color: rgba(245, 158, 11, 0.35); }
+  :global(.q-ram) { background: rgba(139, 92, 246, 0.18); color: #c4b5fd; border-color: rgba(139, 92, 246, 0.35); }
+  :global(.q-nvme) { background: rgba(100, 116, 139, 0.22); color: #cbd5e1; border-color: rgba(100, 116, 139, 0.4); }
+  :global(.score-pill) { background: rgba(20, 184, 166, 0.18); color: #2dd4bf; border: 1px solid rgba(20, 184, 166, 0.4); border-radius: 999px; padding: 0.16rem 0.55rem; font-size: 0.76rem; font-weight: 700; }
+  :global(.model-card) { padding: 0.95rem 1rem; margin-bottom: 0.65rem; }
+  :global(.model-head) { display: flex; align-items: center; gap: 0.4rem; flex-wrap: wrap; }
+  :global(.model-meta-row) { display: flex; gap: 0.7rem; flex-wrap: wrap; margin-top: 0.4rem; font-size: 0.82rem; color: var(--muted, #94a3b8); }
+  :global(.recipe-details) { margin-top: 0.5rem; }
+  :global(.recipe-details summary) { cursor: pointer; font-weight: 600; font-size: 0.84rem; }
+  :global(.dedicated-card-banner) { padding: 1rem 1.15rem; border-left: 3px solid #14b8a6; margin-bottom: 0.85rem; }
+  :global(.dedicated-slot-card) { padding: 1rem; margin-bottom: 0.85rem; }
+  :global(.warn-banner) { background: rgba(245, 158, 11, 0.12); border: 1px solid rgba(245, 158, 11, 0.4); color: #fbbf24; padding: 0.6rem 0.75rem; border-radius: var(--radius); font-size: 0.82rem; margin-top: 0.55rem; }
+</style>
+
+<script>
+  const form = document.getElementById("rig-form") as HTMLFormElement | null;
+  const slotsEl = document.getElementById("gpu-slots") as HTMLElement | null;
+  const slotTemplate = document.getElementById("gpu-slot-template") as HTMLTemplateElement | null;
+  const addGpuBtn = document.getElementById("add-gpu-btn") as HTMLButtonElement | null;
+  const modeWrap = document.getElementById("multi-gpu-mode-wrap") as HTMLElement | null;
+  const engineSelect = document.getElementById("engine-select") as unknown as HTMLSelectElement | null;
+  const engineCompatNote = document.getElementById("engine-compat-note") as HTMLElement | null;
+  const liveVramEl = document.getElementById("live-vram") as HTMLElement | null;
+  const liveTopologyEl = document.getElementById("live-topology-badge") as HTMLElement | null;
+  const liveEnginesEl = document.getElementById("live-supported-engines") as HTMLElement | null;
+  const output = document.getElementById("rig-output") as HTMLElement | null;
+  const summary = document.getElementById("rig-summary") as HTMLElement | null;
+  const stackEl = document.getElementById("rig-stack") as HTMLElement | null;
+  const recipes = document.getElementById("rig-recipes") as HTMLElement | null;
+  const communityEl = document.getElementById("rig-community") as HTMLElement | null;
+  const dedicatedEl = document.getElementById("rig-dedicated") as HTMLElement | null;
+  const modelsEl = document.getElementById("rig-models") as HTMLElement | null;
+  let lastData: any = null;
+  let lastRig: any = null;
+  let querySeq = 0;
+
+  const MAX_SLOTS = 4;
+  const CROSS_VENDOR_ENGINES = ["llama-cpp", "ik-llama-cpp", "koboldcpp", "ollama"];
+  const ESC_MAP: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;" };
+  const esc = (s: unknown) => String(s ?? "").replace(/[&<>"']/g, (ch) => ESC_MAP[ch] ?? ch);
+
+  const getSlotRows = () => Array.from(document.querySelectorAll(".gpu-slot-row")) as HTMLElement[];
+  const getSlotSelects = () => getSlotRows()
+    .map((row) => row.querySelector(".gpu-select") as unknown as HTMLSelectElement | null)
+    .filter((select): select is HTMLSelectElement => Boolean(select));
+  const selectedOption = (select: HTMLSelectElement) => select.options[select.selectedIndex];
+  const slotInfo = (select: HTMLSelectElement) => {
+    const option = selectedOption(select);
+    return {
+      slug: select.value,
+      name: option?.textContent?.replace(/^[^—]+—\s*/, "").replace(/\s*\([^)]*\)$/, "") ?? select.value,
+      vendor: option?.dataset.vendor ?? "Unknown",
+      arch: option?.dataset.arch ?? "",
+      vram: Number(option?.dataset.vram ?? 0),
+      bandwidth: Number(option?.dataset.bandwidth ?? 0),
+    };
+  };
+
+  const refreshSlotControls = () => {
+    const rows = getSlotRows();
+    rows.forEach((row, index) => {
+      const label = row.querySelector(".gpu-slot-index");
+      if (label) label.textContent = `Slot ${index + 1}`;
+      const remove = row.querySelector(".gpu-remove") as HTMLButtonElement | null;
+      if (remove) remove.style.display = index === 0 ? "none" : "inline-flex";
+      const select = row.querySelector(".gpu-select") as HTMLSelectElement | null;
+      if (select) select.id = `gpu-select-${index + 1}`;
+    });
+    if (addGpuBtn) addGpuBtn.disabled = rows.length >= MAX_SLOTS;
+    if (modeWrap) modeWrap.style.display = rows.length >= 2 ? "block" : "none";
+  };
+
+  const addSlot = (slug?: string) => {
+    if (!slotsEl || !slotTemplate || getSlotRows().length >= MAX_SLOTS) return;
+    const fragment = slotTemplate.content.cloneNode(true) as DocumentFragment;
+    const row = fragment.querySelector(".gpu-slot-row") as HTMLElement | null;
+    if (!row) return;
+    const select = row.querySelector(".gpu-select") as HTMLSelectElement | null;
+    if (select && slug) select.value = slug;
+    slotsEl.appendChild(fragment);
+    refreshSlotControls();
+  };
+
+  const setSlots = (slugs: string[]) => {
+    if (!slotsEl || !slotTemplate) return;
+    // Keep only the first existing row and rebuild the rest cleanly.
+    const firstRow = getSlotRows()[0];
+    if (!firstRow) {
+      slotsEl.innerHTML = "";
+    } else {
+      slotsEl.innerHTML = "";
+      slotsEl.appendChild(firstRow);
+    }
+    const needed = Math.max(1, Math.min(MAX_SLOTS, slugs.length));
+    for (let index = 0; index < needed; index += 1) {
+      if (index === 0) {
+        const select = slotsEl.querySelector(".gpu-select") as HTMLSelectElement | null;
+        if (select && slugs[0]) select.value = slugs[0];
+      } else {
+        addSlot(slugs[index]);
+      }
+    }
+    refreshSlotControls();
+  };
+
+  const currentMode = () => {
+    const checked = document.querySelector('input[name="multiGpuMode"]:checked') as HTMLInputElement | null;
+    return checked?.value === "dedicated" ? "dedicated" : "pooled";
+  };
+
+  const topologyLabelFor = (slots: ReturnType<typeof slotInfo>[]) => {
+    if (slots.length <= 1) {
+      const slot = slots[0];
+      const backend = String(slot?.vendor ?? "").toLowerCase().includes("amd") ? "ROCm" : "CUDA";
+      return `${slot?.vendor ?? "Single"} · ${backend}`;
+    }
+    const vendors = new Set(slots.map((s) => s.vendor.toLowerCase()));
+    const split = slots.map((s) => Math.round(s.vram)).join(",");
+    const devs = slots.map((_, i) => `Vulkan${i}`).join(",");
+    if (vendors.size > 1) return `Cross-Vendor · Vulkan --device ${devs}`;
+    const identical = new Set(slots.map((s) => s.slug)).size === 1;
+    const vendor = slots[0].vendor;
+    const backend = vendor.toLowerCase().includes("amd") ? "ROCm" : (vendor.toLowerCase().includes("nvidia") ? "CUDA" : vendor);
+    return identical ? `Identical ${vendor} · ${backend} -ts ${split}` : `Mixed ${vendor} · ${backend} -ts ${split}`;
+  };
+
+  const updateLiveSummary = () => {
+    refreshSlotControls();
+    const slots = getSlotSelects().map(slotInfo);
+    const totalVram = slots.reduce((sum, slot) => sum + slot.vram, 0);
+    if (liveVramEl) liveVramEl.textContent = `${totalVram} GiB VRAM${slots.length > 1 ? ` across ${slots.length} GPUs` : ""}`;
+    const label = topologyLabelFor(slots);
+    if (liveTopologyEl) liveTopologyEl.textContent = label;
+    const vendors = new Set(slots.map((s) => s.vendor.toLowerCase()));
+    if (liveEnginesEl) {
+      if (slots.length > 1 && vendors.size > 1 && currentMode() === "pooled") {
+        liveEnginesEl.innerHTML = `Pooled Vulkan engines: ${CROSS_VENDOR_ENGINES.map((engine) => `<code>${esc(engine)}</code>`).join(", ")} · CUDA/ROCm/Apple-only engines disabled`;
+      } else if (slots.length > 1) {
+        liveEnginesEl.textContent = `${currentMode() === "dedicated" ? "Each card runs its own model" : "Pooled multi-GPU"} · ${slots.length} slots`;
+      } else {
+        liveEnginesEl.textContent = `${slots[0]?.vram ?? 0} GiB · ${slots[0]?.bandwidth ?? 0} GB/s`;
+      }
+    }
+    applyEngineCompatibilityForCrossVendor(slots, currentMode());
+  };
+
+  const applyEngineCompatibilityForCrossVendor = (slots: ReturnType<typeof slotInfo>[], mode: string) => {
+    if (!engineSelect) return;
+    const vendors = new Set(slots.map((s) => s.vendor.toLowerCase()));
+    const crossVendorPooled = mode === "pooled" && slots.length > 1 && vendors.size > 1;
+    for (const option of Array.from(engineSelect.options)) {
+      if (!option.value) continue;
+      const base = option.dataset.baseLabel || option.textContent || option.value;
+      option.dataset.baseLabel = base;
+      if (crossVendorPooled && !CROSS_VENDOR_ENGINES.includes(option.value)) {
+        option.disabled = true;
+        option.textContent = `${base} (incompatible with cross-vendor pooled rig)`;
+      } else {
+        option.disabled = false;
+        option.textContent = base;
+      }
+    }
+    if (crossVendorPooled && engineSelect.value && !CROSS_VENDOR_ENGINES.includes(engineSelect.value)) {
+      engineSelect.value = "";
+    }
+    if (engineCompatNote) {
+      engineCompatNote.textContent = crossVendorPooled
+        ? "Pooled cross-vendor rigs use Vulkan only: llama.cpp, ik_llama.cpp, KoboldCpp, or Ollama via Vulkan."
+        : "";
+    }
+  };
+
+  const applyApiEngineCompatibility = (data: any) => {
+    if (!engineSelect || !Array.isArray(data.supportedEngineSlugs)) return;
+    const supported = new Set<string>(data.supportedEngineSlugs);
+    const topology = String(data.topology ?? "single");
+    for (const option of Array.from(engineSelect.options)) {
+      if (!option.value) continue;
+      const base = option.dataset.baseLabel || option.textContent || option.value;
+      option.dataset.baseLabel = base;
+      const ok = supported.has(option.value);
+      if (!ok) {
+        option.disabled = true;
+        option.textContent = `${base} (incompatible with ${topology})`;
+      } else {
+        option.disabled = false;
+        option.textContent = base;
+      }
+    }
+    if (engineSelect.value && !supported.has(engineSelect.value)) engineSelect.value = "";
+    if (engineCompatNote) {
+      engineCompatNote.textContent = `${supported.size} compatible engine${supported.size === 1 ? "" : "s"} for ${topology}: ${data.supportedEngineSlugs.join(", ")}`;
+    }
+  };
+
+  document.querySelectorAll(".preset-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const preset = (btn as HTMLElement).dataset.preset;
+      if (preset === "single-3060") setSlots(["rtx-3060-12gb"]);
+      else if (preset === "dual-3090") setSlots(["rtx-3090-24gb", "rtx-3090-24gb"]);
+      else if (preset === "mixed-cuda") setSlots(["rtx-4080-16gb", "rtx-3090-24gb"]);
+      else if (preset === "cross-vendor") setSlots(["radeon-ai-pro-r9700-32gb", "rtx-4060-ti-16gb"]);
+      updateLiveSummary();
+      runQuery();
+    });
+  });
+
+  addGpuBtn?.addEventListener("click", () => {
+    const selects = getSlotSelects();
+    const lastSlug = selects[selects.length - 1]?.value;
+    addSlot(lastSlug);
+    updateLiveSummary();
+    runQuery();
+  });
+
+  slotsEl?.addEventListener("click", (event) => {
+    const target = event.target as HTMLElement | null;
+    if (target?.classList.contains("gpu-remove")) {
+      const row = target.closest(".gpu-slot-row");
+      if (row && getSlotRows().length > 1) {
+        row.remove();
+        updateLiveSummary();
+        runQuery();
+      }
+    }
+  });
+
+  slotsEl?.addEventListener("change", () => {
+    updateLiveSummary();
+    runQuery();
+  });
+
+  document.querySelectorAll('input[name="multiGpuMode"]').forEach((input) => {
+    input.addEventListener("change", () => { updateLiveSummary(); runQuery(); });
+  });
+
+  ["ram-select", "ram-bw-select", "os-select", "engine-select", "workload-select", "ablit-check"].forEach((id) => {
+    const el = document.getElementById(id);
+    el?.addEventListener("change", () => runQuery());
+  });
+
+  document.querySelectorAll(".hw-dot").forEach((dot) => {
+    dot.addEventListener("click", () => {
+      const slug = (dot as SVGElement).dataset.slug;
+      if (!slug) return;
+      const firstSelect = getSlotSelects()[0];
+      if (!firstSelect) return;
+      firstSelect.value = slug;
+      updateLiveSummary();
+      runQuery();
+      firstSelect.scrollIntoView({ behavior: "smooth", block: "center" });
+    });
+  });
+
+  const fitLabelFor = (fit: string) => fit === "full_vram" ? "Full VRAM" : fit === "nvme_3tier_offload" ? "3-Tier VRAM + RAM + NVMe" : fit === "moe_ram_offload" ? "MoE RAM Offload" : fit === "cpu_only" ? "CPU Only" : String(fit);
+
+  const renderScorePill = (m: any) => {
+    if (m.combinedScore === null || m.combinedScore === undefined) return "";
+    const source = m.scoreSource ? ` · ${m.scoreSource}` : "";
+    const swe = m.sweVerifiedScore !== null && m.sweVerifiedScore !== undefined ? ` · SWE ${Number(m.sweVerifiedScore).toFixed(1)}` : "";
+    const gpqa = m.gpqaScore !== null && m.gpqaScore !== undefined ? ` · GPQA ${Number(m.gpqaScore).toFixed(1)}` : "";
+    return `<span class="score-pill" title="Combined benchmark score${esc(source)}${esc(swe)}${esc(gpqa)}">Combined Score ${Number(m.combinedScore).toFixed(1)}</span>`;
+  };
+
+  const renderModelCard = (m: any, totalVram: number, _idx: number, slotIndex?: number) => {
+    const wPct = Math.min(100, Math.round((Number(m.weightSizeGib) / Math.max(1, totalVram)) * 100));
+    const kvGib = Math.max(0, Number(m.vramRequiredGib) - Number(m.weightSizeGib));
+    const kvPct = Math.min(100 - wPct, Math.round((kvGib / Math.max(1, totalVram)) * 100));
+    const ramSpill = Number(m.ramRequiredGib ?? 0);
+    const ramPct = ramSpill > 0 ? Math.min(100 - wPct - kvPct, Math.round((ramSpill / Math.max(1, totalVram)) * 100)) : 0;
+    const showQuant = !String(m.displayName).toUpperCase().includes(String(m.quantFormat).toUpperCase());
+    const qStripHtml = Array.isArray(m.quantTiers) && m.quantTiers.length > 0
+      ? `<div class="q-strip" title="Green: Fits VRAM with KV headroom | Amber: Tight VRAM | Purple: MoE RAM Offload | Slate: 3-Tier NVMe">${m.quantTiers.map((q: any) => {
+          const cls = q.status === "vram_ok" ? "q-ok" : q.status === "vram_tight" ? "q-tight" : q.status === "ram_offload" ? "q-ram" : "q-nvme";
+          const tag = q.status === "vram_ok" ? "VRAM ✓" : q.status === "vram_tight" ? "Tight" : q.status === "ram_offload" ? "RAM" : "NVMe";
+          return `<span class="q-pill ${cls}">${esc(q.label)} (${q.gib}G · ${tag})</span>`;
+        }).join("")}</div>`
+      : "";
+    const modelKey = `${slotIndex ?? "pooled"}:${m.id}`;
+    return `
+      <div class="card model-card" data-model-key="${esc(modelKey)}">
+        <div class="model-head">
+          <strong>${esc(m.displayName)}</strong>
+          ${showQuant ? `<code class="badge">${esc(m.quantFormat)}</code>` : ""}
+          ${m.releaseDate ? `<span class="badge" style="opacity:0.85;">${esc(m.releaseDate)}</span>` : ""}
+          ${renderScorePill(m)}
+          <span class="badge">${esc(fitLabelFor(m.fit))}</span>
+          ${m.packTier ? `<span class="badge" style="background:rgba(20,184,166,0.18);color:#2dd4bf;">${esc(m.packTier)}</span>` : ""}
+          ${m.isAbliterated ? '<span class="badge">ABLITERATED</span>' : ""}
+        </div>
+        <div class="model-meta-row">
+          <span><strong>Est. ${m.decodeTpsRange[0]}–${m.decodeTpsRange[1]} tok/s</strong></span>
+          <span>${esc(m.weightSizeGib)} GiB weights</span>
+          <span>VRAM req: ~${Number(m.vramRequiredGib).toFixed(1)} / ${totalVram} GiB</span>
+          <span>Engine: <code>${esc(m.recommendedEngine)}</code></span>
+          ${ramSpill > 0 ? `<span style="color:#a78bfa;font-weight:600;">RAM spill: ~${ramSpill.toFixed(1)} GiB</span>` : ""}
+        </div>
+        <div class="fit-bar" title="Teal: Weights (${m.weightSizeGib} GiB) | Amber: KV Cache (~${kvGib.toFixed(1)} GiB) | Purple: RAM spill (~${ramSpill.toFixed(1)} GiB) vs ${totalVram} GiB VRAM">
+          <div class="fit-w" style="width:${wPct}%"></div>
+          <div class="fit-kv" style="width:${kvPct}%"></div>
+          <div class="fit-ram" style="width:${ramPct}%"></div>
+        </div>
+        <details class="recipe-details">
+          <summary>Launch Recipe &amp; Download Config ↓</summary>
+          <div style="margin-top:0.45rem;display:grid;gap:0.4rem;">
+            <pre style="margin:0;padding:0.55rem;background:var(--surface-2);border-radius:var(--radius);overflow-x:auto;font-size:0.8rem;"><code># 1. Download\n${esc(m.downloadCmd)}\n\n# 2. Launch\n${esc(m.launchCmd)}</code></pre>
+          </div>
+          ${qStripHtml}
+          <div style="margin-top:0.55rem;display:flex;gap:0.5rem;flex-wrap:wrap;align-items:center;">
+            <button type="button" class="btn btn-secondary btn-sm" data-download="launch" data-model-key="${esc(modelKey)}">Download Config ↓</button>
+            <button type="button" class="btn btn-secondary btn-sm" data-download="llamaswap" data-model-key="${esc(modelKey)}">llama-swap.yaml ↓</button>
+            <button type="button" class="btn btn-secondary btn-sm" data-download="config" data-model-key="${esc(modelKey)}">config.json ↓</button>
+            <span class="meta" style="font-size:0.75rem;">Generated locally in your browser — zero server round-trip.</span>
+          </div>
+        </details>
+      </div>
+    `;
+  };
+
+  async function runQuery() {
+    if (!output || !summary || !recipes || !modelsEl) return;
+    const seq = ++querySeq;
+    const slots = getSlotSelects().map((select) => select.value).filter(Boolean);
+    const mode = currentMode();
+    const ram = (document.getElementById("ram-select") as unknown as HTMLSelectElement).value;
+    const ramBw = (document.getElementById("ram-bw-select") as unknown as HTMLSelectElement).value;
+    const os = (document.getElementById("os-select") as unknown as HTMLSelectElement).value;
+    const engine = (document.getElementById("engine-select") as unknown as HTMLSelectElement).value;
+    const workload = (document.getElementById("workload-select") as unknown as HTMLSelectElement).value;
+    const ablit = (document.getElementById("ablit-check") as unknown as HTMLInputElement).checked ? "1" : "0";
+    const params = new URLSearchParams({
+      gpus: slots.join(","),
+      multiGpuMode: mode,
+      ram,
+      ramBw,
+      os,
+      engine,
+      workload,
+      abliterated: ablit,
+    });
+    const res = await fetch(`/api/hardware/recommend?${params.toString()}`);
+    if (seq !== querySeq) return;
+    const data = (await res.json()) as any;
+    output.style.display = "block";
+    if (!res.ok) {
+      summary.textContent = data.error ?? "Unable to compute rig fit.";
+      recipes.innerHTML = "";
+      if (stackEl) stackEl.innerHTML = "";
+      if (communityEl) communityEl.innerHTML = "";
+      if (dedicatedEl) dedicatedEl.innerHTML = "";
+      modelsEl.innerHTML = "";
+      return;
+    }
+    lastData = data;
+    lastRig = { slots, mode, ram, ramBw, os, engine, workload, ablit };
+
+    const totalVram = Number(data.hardware.totalVramGib ?? 1);
+    const topology = String(data.topology ?? "single");
+    const topologyNote = String(data.topologyNote ?? "");
+    const supported = Array.isArray(data.supportedEngineSlugs) ? data.supportedEngineSlugs : [];
+    applyApiEngineCompatibility(data);
+    summary.innerHTML = `
+      <div style="display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap;gap:0.5rem;">
+        <strong>${data.hardware.gpuCount > 1 ? `${data.hardware.gpuCount}× ` : ""}${esc(data.hardware.name)}</strong>
+        <span class="badge">${esc(topology)}${data.multiGpuMode === "dedicated" ? " · dedicated" : " · pooled"}</span>
+      </div>
+      <p class="meta" style="margin-top:0.4rem;">
+        ${totalVram} GiB total VRAM &middot; ${data.hardware.effectiveBandwidthGbps ?? data.hardware.bandwidthGbps} GB/s effective GPU bandwidth &middot; ${esc(ramBw)} GB/s RAM &middot; Arch: <code>${esc(data.hardware.arch)}</code>
+      </p>
+      <p style="margin-top:0.5rem;font-size:0.88rem;"><strong>Rig topology:</strong> ${esc(topologyNote)}</p>
+      <p class="meta" style="margin-top:0.45rem;font-size:0.8rem;"><strong>Compatible engines (${supported.length}):</strong> ${supported.map((slug: string) => `<code>${esc(slug)}</code>`).join(", ")}</p>
+      ${data.hardware.notes ? `<p class="meta" style="margin-top:0.35rem;font-size:0.8rem;">${esc(data.hardware.notes)}</p>` : ""}
+      ${data.engineWarning ? `<div class="warn-banner">${esc(data.engineWarning)}</div>` : ""}
+      ${(Array.isArray(data.warnings) && data.warnings.length > 0) ? `<div class="warn-banner">${data.warnings.map((w: string) => esc(w)).join("<br/>")}</div>` : ""}
+    `;
+
+    if (stackEl && data.localStack) {
+      const st = data.localStack;
+      stackEl.innerHTML = `
+        <div class="card" style="padding:1.15rem;border-left:3px solid #14b8a6;">
+          <div style="display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap;gap:0.5rem;">
+            <h2 class="h3" style="margin:0;">Recommended Complete Local AI Stack</h2>
+            <a href="/models#harnesses" class="meta" style="font-size:0.82rem;">Browse 63 Agent Harnesses (Apache-2.0) &rarr;</a>
+          </div>
+          <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:0.85rem;margin-top:0.85rem;">
+            <div style="background:var(--surface-2);padding:0.75rem;border-radius:var(--radius);">
+              <div class="meta" style="font-size:0.72rem;text-transform:uppercase;letter-spacing:0.05em;">1. Primary + Companion Models</div>
+              <strong style="display:block;margin-top:0.25rem;font-size:0.9rem;">${esc(st.primaryModel)}</strong>
+              <p class="meta" style="margin-top:0.25rem;font-size:0.8rem;">Pair with: ${esc(st.companionModels)}</p>
+            </div>
+            <div style="background:var(--surface-2);padding:0.75rem;border-radius:var(--radius);">
+              <div class="meta" style="font-size:0.72rem;text-transform:uppercase;letter-spacing:0.05em;">2. Model Switcher / Router</div>
+              <strong style="display:block;margin-top:0.25rem;font-size:0.9rem;">${esc(st.router.name)}</strong>
+              <p class="meta" style="margin-top:0.25rem;font-size:0.8rem;">${esc(st.router.why)}</p>
+            </div>
+            <div style="background:var(--surface-2);padding:0.75rem;border-radius:var(--radius);">
+              <div class="meta" style="font-size:0.72rem;text-transform:uppercase;letter-spacing:0.05em;">3. Agent Harness / UI</div>
+              <strong style="display:block;margin-top:0.25rem;font-size:0.9rem;">${esc(st.harness.name)}</strong>
+              <p class="meta" style="margin-top:0.25rem;font-size:0.8rem;">${esc(st.harness.why)}</p>
+            </div>
+          </div>
+          <p class="meta" style="margin-top:0.7rem;font-size:0.82rem;"><strong>Pro tip:</strong> ${esc(st.promptWarning)}</p>
+        </div>
+      `;
+    }
+
+    if (Array.isArray(data.compatibilityRoutes) && data.compatibilityRoutes.length > 0) {
+      recipes.innerHTML = `<h2 class="h3" style="margin-bottom:0.65rem;">Verified Engine Routes &amp; Launch Recipes</h2>` +
+        data.compatibilityRoutes.map((r: any) => `
+          <div class="card" style="padding:1rem;margin-bottom:0.75rem;">
+            <div><strong>${esc(r.engine_slug)}</strong> (${esc(r.backend)} on ${esc(r.os_family)}) <span class="badge">${esc(r.status)} / ${esc(r.evidence_status)}</span></div>
+            ${r.install_hint ? `<p class="meta" style="margin-top:0.35rem;"><strong>Install:</strong> ${esc(r.install_hint)}</p>` : ""}
+            ${r.launch_template ? `<pre style="margin-top:0.45rem;padding:0.6rem;background:var(--surface-2);border-radius:var(--radius);overflow-x:auto;font-size:0.85rem;"><code>${esc(r.launch_template)}</code></pre>` : ""}
+            ${r.notes ? `<p class="meta" style="margin-top:0.35rem;">${esc(r.notes)}</p>` : ""}
+          </div>
+        `).join("");
+    } else {
+      recipes.innerHTML = `<p class="meta">No pre-verified launch recipe stored for architecture <code>${data.hardware.arch}</code> yet — default to <code>llama.cpp</code> (CUDA/ROCm/Vulkan).</p>`;
+    }
+
+    if (communityEl) {
+      const rows = Array.isArray(data.communityBenchmarks) ? data.communityBenchmarks : [];
+      if (rows.length > 0) {
+        communityEl.innerHTML = `<div class="card" style="padding:1.15rem;border-left:3px solid var(--accent-cyan);">
+          <div style="display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap;gap:0.5rem;">
+            <h2 class="h3" style="margin:0;">Community-Verified Runs on ${esc(data.hardware.name)}</h2>
+            <a href="/benchmarks" class="meta" style="font-size:0.82rem;">All community benchmarks &rarr;</a>
+          </div>
+          <p class="meta" style="margin-top:0.3rem;font-size:0.82rem;">Independent measured runs for this exact GPU from the community hub and verified benchmark records. Private operator fixtures are excluded.</p>
+          <div class="table-wrap" style="overflow-x:auto;margin-top:0.7rem;">
+            <table class="data" style="width:100%;border-collapse:collapse;font-size:0.82rem;">
+              <thead><tr><th>Source</th><th>Engine</th><th>Model</th><th>Context</th><th>Prefill</th><th>Decode</th><th>VRAM / RAM</th><th>Date</th></tr></thead>
+              <tbody>${rows.map((r: any) => `<tr>
+                <td><span class="badge">${esc(r.source === "verified_benchmarks" ? "Verified" : "Community")}</span></td>
+                <td>${esc(r.engine_slug)}${r.engine_version ? ` <span class="meta">${esc(r.engine_version)}</span>` : ""}</td>
+                <td>${esc(r.model_name ?? r.model_variant_id ?? "—")}${r.quant_format ? ` <span class="meta">${esc(r.quant_format)}</span>` : ""}</td>
+                <td>${Number(r.context_tokens ?? 0).toLocaleString()} tok</td>
+                <td>${r.prefill_tps !== null && r.prefill_tps !== undefined ? `${Number(r.prefill_tps).toFixed(1)} tok/s` : "—"}</td>
+                <td>${r.decode_tps !== null && r.decode_tps !== undefined ? `${Number(r.decode_tps).toFixed(1)} tok/s` : "—"}</td>
+                <td>${r.vram_used_gib !== null && r.vram_used_gib !== undefined ? `${Number(r.vram_used_gib).toFixed(1)} GiB VRAM` : "—"}${r.ram_used_gib !== null && r.ram_used_gib !== undefined ? ` / ${Number(r.ram_used_gib).toFixed(1)} GiB RAM` : ""}</td>
+                <td class="meta">${esc(String(r.submitted_at ?? r.measured_at ?? "").slice(0, 10))}</td>
+              </tr>`).join("")}</tbody>
+            </table>
+          </div>
+          <p class="meta" style="margin-top:0.65rem;font-size:0.8rem;">Measured your rig with <code>trace-bench.py</code>? <a href="/benchmarks/submit">Submit your run &rarr;</a></p>
+        </div>`;
+      } else {
+        communityEl.innerHTML = "";
+      }
+    }
+
+    if (mode === "dedicated" && Array.isArray(data.dedicatedSlots)) {
+      modelsEl.innerHTML = "";
+      if (dedicatedEl && data.dedicatedBundle) {
+        const slotsHtml = data.dedicatedSlots.map((slot: any) => {
+          const slotTotal = Number(slot.hardware.vramGib ?? 1);
+          const topModels = Array.isArray(slot.topModels) ? slot.topModels : [];
+          return `
+            <section class="card dedicated-slot-card">
+              <div style="display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap;gap:0.5rem;">
+                <h3 class="h3" style="margin:0;">Card ${slot.slotIndex} — ${esc(slot.hardware.name)}</h3>
+                <div>
+                  <span class="badge">${esc(slot.devicePin)}</span>
+                  <span class="badge">Port ${slot.port}</span>
+                </div>
+              </div>
+              <p class="meta" style="margin-top:0.3rem;">${esc(slot.roleLabel)} &middot; ${slotTotal} GiB VRAM &middot; ${slot.hardware.bandwidthGbps} GB/s &middot; Supported engines: ${(slot.supportedEngineSlugs ?? []).map((slug: string) => `<code>${esc(slug)}</code>`).join(", ")}</p>
+              ${slot.engineCompatible === false ? `<div class="warn-banner">Selected engine is incompatible with this card.</div>` : ""}
+              ${topModels.length > 0
+                ? topModels.map((m: any, idx: number) => renderModelCard(m, slotTotal, idx, slot.slotIndex)).join("")
+                : `<p class="meta">No stored models fit this card under the current engine/workload constraints.</p>`}
+            </section>
+          `;
+        }).join("");
+        dedicatedEl.innerHTML = `
+          <div class="card dedicated-card-banner">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:0.75rem;flex-wrap:wrap;">
+              <div>
+                <h2 class="h3" style="margin:0;">Dedicated Card Plan (${data.dedicatedSlots.length} GPUs · separate ports)</h2>
+                <p class="meta" style="margin-top:0.25rem;font-size:0.82rem;">Each card runs its own top-ranked model pinned to its device with staggered ports (${data.dedicatedSlots.map((s: any) => s.port).join(", ")}).</p>
+              </div>
+              <div style="display:flex;gap:0.5rem;flex-wrap:wrap;">
+                <button type="button" class="btn btn-primary btn-sm" data-download-bundle="launch">Download Combined Multi-Card Config ↓</button>
+                <button type="button" class="btn btn-secondary btn-sm" data-download-bundle="llamaswap">Combined llama-swap.yaml ↓</button>
+              </div>
+            </div>
+          </div>
+          ${slotsHtml}
+        `;
+      } else if (dedicatedEl) {
+        dedicatedEl.innerHTML = "";
+      }
+      return;
+    }
+
+    if (dedicatedEl) dedicatedEl.innerHTML = "";
+    const isCreative = ["image", "video", "audio_tts", "audio_asr", "mesh_3d"].includes(workload);
+    if (isCreative && Array.isArray(data.creative)) {
+      modelsEl.innerHTML = `<h2 class="h3" style="margin-bottom:0.65rem;">Creative Workflow Compatibility</h2>` +
+        data.creative.map((c: any) => `
+          <div class="card" style="padding:1rem;margin-bottom:0.65rem;">
+            <strong>${esc(c.name)}</strong> <span class="badge">${esc(c.fit)}</span>
+            <p class="meta" style="margin-top:0.3rem;">Engine: ${esc(c.engine_slug)} &middot; Min VRAM: ${c.min_vram_gib} GB &middot; Recommended: ${c.recommended_vram_gib} GB &middot; Unit: <code>${esc(c.metric_unit)}</code></p>
+            <p class="meta" style="margin-top:0.25rem;">${esc(c.resolution_or_scope ?? "")} ${esc(c.notes ?? "")}</p>
+          </div>
+        `).join("");
+    } else if (Array.isArray(data.models) && data.models.length > 0) {
+      modelsEl.innerHTML = `<h2 class="h3" style="margin-bottom:0.65rem;">Ranked Models &amp; Quants (${data.models.length})</h2>` +
+        data.models.map((m: any, idx: number) => renderModelCard(m, totalVram, idx)).join("");
+    } else {
+      modelsEl.innerHTML = `<p class="meta">No stored models fit those exact constraints. Try increasing RAM or switching workload.</p>`;
+    }
+  }
+
+  const safeFilePart = (value: unknown) => String(value ?? "model").trim().replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "") || "model";
+
+  const modelPathFor = (m: any) => {
+    const launch = String(m.launchCmd ?? "");
+    const match = launch.match(/\.\/models\/[^\s'"`]+/);
+    if (match) return match[0];
+    const id = safeFilePart(m.id);
+    return `./models/${id}/${id}.gguf`;
+  };
+
+  const contextFor = (data: any) => {
+    const fromApi = Number(data?.hardware?.contextTokens ?? 0);
+    return fromApi > 0 ? fromApi : 16384;
+  };
+
+  const buildLaunchSh = (m: any, data: any, rig: any) => {
+    if (m.launchSh) return String(m.launchSh);
+    const hw = data.hardware ?? {};
+    const hwLabel = `${Number(hw.gpuCount ?? 1) > 1 ? `${hw.gpuCount}× ` : ""}${hw.name ?? "Local rig"}`;
+    const contextTokens = contextFor(data);
+    const launchCmd = String(m.launchCmd ?? "").trim();
+    const downloadCmd = String(m.downloadCmd ?? "").trim();
+    const modelPath = modelPathFor(m);
+    const modelDir = modelPath.replace(/\/[^/]+$/, "");
+    const kvMatch = launchCmd.match(/--cache-type-k\s+(\S+)/);
+    const kvQuant = kvMatch ? kvMatch[1] : "q8_0";
+    const decode = Array.isArray(m.decodeTpsRange) ? `${m.decodeTpsRange[0]}–${m.decodeTpsRange[1]}` : "unknown";
+    return [
+      "#!/usr/bin/env bash",
+      "# Usage: chmod +x launch.sh && ./launch.sh",
+      "set -euo pipefail",
+      "",
+      "# The Trace Manifest — Generated Launch Profile",
+      `# Hardware: ${hwLabel} — ${hw.totalVramGib ?? "?"} GiB total VRAM @ ${hw.effectiveBandwidthGbps ?? hw.bandwidthGbps ?? "?"} GB/s (arch ${hw.arch ?? "?"})`,
+      `# Rig: ${rig?.ram ?? "?"} GiB system RAM (${rig?.ramBw ?? "?"} GB/s) · OS: ${rig?.os ?? "?"} · Workload: ${rig?.workload ?? "llm"}`,
+      `# Engine: ${m.recommendedEngine} · Model: ${m.displayName} · Quant: ${m.quantFormat}`,
+      `# Context: ${contextTokens} tokens · KV cache: ${kvQuant} · Fit: ${m.fit ?? "?"}`,
+      `# Estimated decode: ${decode} tok/s · VRAM required: ~${m.vramRequiredGib ?? "?"} GiB`,
+      "",
+      `mkdir -p ${modelDir}`,
+      "# 1. Download weights (Hugging Face CLI: pip install -U huggingface_hub)",
+      downloadCmd,
+      "",
+      "# 2. Launch",
+      launchCmd,
+      "",
+    ].join("\n");
+  };
+
+  const buildLlamaSwapYaml = (m: any, data: any) => {
+    if (m.llamaSwapYaml) return String(m.llamaSwapYaml);
+    const hw = data.hardware ?? {};
+    const contextTokens = contextFor(data);
+    const modelId = safeFilePart(m.id);
+    const launchCmd = String(m.launchCmd ?? "").trim();
+    const indented = launchCmd.split(/\r?\n/).map((line) => `      ${line}`).join("\n");
+    return [
+      "# llama-swap.yaml — The Trace Manifest generated profile",
+      `# Hardware: ${Number(hw.gpuCount ?? 1) > 1 ? `${hw.gpuCount}× ` : ""}${hw.name ?? "Local rig"} (${hw.totalVramGib ?? "?"} GiB total VRAM)`,
+      `# Engine: ${m.recommendedEngine} · Model: ${m.displayName} (${m.quantFormat}) · Context: ${contextTokens} · KV: q8_0`,
+      "# Place beside the llama-swap binary and run: llama-swap llama-swap.yaml",
+      "models:",
+      `  ${modelId}:`,
+      "    cmd: |",
+      indented,
+      "    proxy: http://127.0.0.1:8080",
+      "    ttl: 300",
+      "",
+    ].join("\n");
+  };
+
+  const buildEngineConfig = (m: any, data: any, rig: any) => {
+    if (m.configJson) return String(m.configJson);
+    const hw = data.hardware ?? {};
+    const contextTokens = contextFor(data);
+    const launchCmd = String(m.launchCmd ?? "").trim();
+    const tokens = launchCmd.split(/\s+/);
+    const flags = tokens.slice(1).join(" ");
+    return JSON.stringify({
+      profile: "the-trace-manifest",
+      generator: "https://thetracemanifest.com/hardware",
+      hardware: {
+        slug: hw.slug ?? null,
+        name: hw.name ?? null,
+        arch: hw.arch ?? null,
+        gpuCount: Number(hw.gpuCount ?? rig?.gpuCount ?? 1),
+        totalVramGib: hw.totalVramGib ?? null,
+        bandwidthGbps: hw.effectiveBandwidthGbps ?? hw.bandwidthGbps ?? null,
+        systemRamGib: Number(rig?.ram ?? 0) || null,
+        ramBandwidthGbps: Number(rig?.ramBw ?? 0) || null,
+        osFamily: rig?.os ?? null,
+      },
+      engine: m.recommendedEngine,
+      model: {
+        id: m.id,
+        name: m.displayName,
+        family: m.family ?? null,
+        quantFormat: m.quantFormat,
+        weightSizeGib: m.weightSizeGib,
+      },
+      contextTokens,
+      kvQuant: (launchCmd.match(/--cache-type-k\s+(\S+)/)?.[1]) ?? "q8_0",
+      fit: m.fit,
+      vramRequiredGib: m.vramRequiredGib,
+      estimatedDecodeTpsRange: m.decodeTpsRange,
+      downloadCommand: m.downloadCmd,
+      launchCommand: launchCmd,
+      flags,
+    }, null, 2) + "\n";
+  };
+
+  const downloadText = (filename: string, content: string, mime: string) => {
+    const blob = new Blob([content], { type: mime });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = filename;
+    link.style.display = "none";
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+
+  const resolveModelByKey = (key: string) => {
+    if (!lastData) return null;
+    if (Array.isArray(lastData.models)) {
+      const pooled = lastData.models.find((m: any) => `pooled:${m.id}` === key);
+      if (pooled) return pooled;
+    }
+    if (Array.isArray(lastData.dedicatedSlots)) {
+      for (const slot of lastData.dedicatedSlots) {
+        const found = (slot.topModels ?? []).find((m: any) => `${slot.slotIndex}:${m.id}` === key);
+        if (found) return found;
+      }
+    }
+    return null;
+  };
+
+  output?.addEventListener("click", (event) => {
+    const target = event.target as HTMLElement | null;
+    const bundleButton = target?.closest?.("[data-download-bundle]") as HTMLButtonElement | null;
+    if (bundleButton && lastData?.dedicatedBundle) {
+      const kind = bundleButton.dataset.downloadBundle;
+      if (kind === "launch") {
+        downloadText("trace-dedicated-multigpu-launch.sh", String(lastData.dedicatedBundle.launchSh ?? ""), "text/x-shellscript;charset=utf-8");
+      } else if (kind === "llamaswap") {
+        downloadText("trace-dedicated-multigpu-llama-swap.yaml", String(lastData.dedicatedBundle.llamaSwapYaml ?? ""), "text/yaml;charset=utf-8");
+      }
+      return;
+    }
+    const button = target?.closest?.("[data-download]") as HTMLButtonElement | null;
+    if (!button || !lastData) return;
+    const model = resolveModelByKey(String(button.dataset.modelKey ?? ""));
+    if (!model) return;
+    const kind = button.dataset.download;
+    const rig = lastRig ?? {};
+    const base = `${safeFilePart(model.id)}-${safeFilePart(model.recommendedEngine)}`;
+    if (kind === "launch") {
+      downloadText(`${base}-launch.sh`, buildLaunchSh(model, lastData, rig), "text/x-shellscript;charset=utf-8");
+    } else if (kind === "llamaswap") {
+      downloadText(`${base}-llama-swap.yaml`, buildLlamaSwapYaml(model, lastData), "text/yaml;charset=utf-8");
+    } else if (kind === "config") {
+      downloadText(`${base}-config.json`, buildEngineConfig(model, lastData, rig), "application/json;charset=utf-8");
+    }
+  });
+
+  form?.addEventListener("submit", (e) => { e.preventDefault(); runQuery(); });
+  refreshSlotControls();
+  updateLiveSummary();
+  runQuery();
+</script>

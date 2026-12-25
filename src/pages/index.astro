@@ -1,35 +1,71 @@
 ---
 import BaseLayout from "../layouts/BaseLayout.astro";
 import EvidenceBadge from "../components/EvidenceBadge.astro";
+import StoryImage from "../components/StoryImage.astro";
 import TraceNowTicker from "../components/TraceNowTicker.astro";
 import { getPublishedStories } from "../lib/server/d1";
+import { capResearchItems, getFeedStories, type FeedStory } from "../lib/server/rss-feed";
 
 export const prerender = false;
 
 // Fetch live stats for homepage
 let latestStories: Awaited<ReturnType<typeof getPublishedStories>> = [];
+let featuredStories: FeedStory[] = [];
 let topicCount = 0;
 let publishedStoryCount = 0;
 let evidenceCount = 0;
 let modelCount = 0;
 let briefingLabel: string | null = null;
+let evidenceMix: Array<{ status: string; count: number }> = [];
+
+const agentFeeds = [
+  { label: "All Intelligence RSS", url: "https://thetracemanifest.com/rss/daily.xml" },
+  { label: "Corrections RSS", url: "https://thetracemanifest.com/rss/corrections.xml" },
+  { label: "Structured JSON Feed", url: "https://thetracemanifest.com/api/v1/feed.json" },
+  { label: "Agent Discovery", url: "https://thetracemanifest.com/llms.txt" },
+];
 
 try {
   const db = Astro.locals.runtime.env.DB;
   [latestStories, publishedStoryCount, evidenceCount, modelCount, topicCount, briefingLabel] = await Promise.all([
-    // One public-story path feeds both the ticker and the existing cards.
+    // One public-story path feeds the ticker and headline summary.
     getPublishedStories(db, { limit: 10 }),
     db.prepare("SELECT COUNT(*) as count FROM story_clusters WHERE publication_status = 'published'").first<{ count: number }>().then(r => r?.count ?? 0),
     db.prepare("SELECT COUNT(*) as count FROM claim_evidence").first<{ count: number }>().then(r => r?.count ?? 0),
-    db.prepare("SELECT COUNT(*) as count FROM models WHERE publication_status = 'published'").first<{ count: number }>().then(r => r?.count ?? 0),
+    db.prepare("SELECT COUNT(*) as count FROM model_variants WHERE weight_size_gib > 0 AND LOWER(COALESCE(quant_format, '')) <> 'candidate'").first<{ count: number }>().then(r => r?.count ?? 0),
     db.prepare("SELECT COUNT(DISTINCT topic) as count FROM story_clusters WHERE publication_status = 'published' AND topic IS NOT NULL").first<{ count: number }>().then(r => r?.count ?? 0),
     db.prepare("SELECT briefing_date FROM published_briefings WHERE briefing_type = 'daily' AND publication_status = 'published' ORDER BY briefing_date DESC LIMIT 1").first<{ briefing_date: string }>().then(r => r ? new Date(r.briefing_date).toLocaleDateString("en-GB", { day: "numeric", month: "short" }) : null),
   ]);
+  try {
+    // The latest-card list needs canonical URLs for the research mix cap.
+    featuredStories = capResearchItems(await getFeedStories(db, { limit: 100 }), 4);
+  } catch {
+    console.error(JSON.stringify({ message: "Homepage latest feed query failed" }));
+  }
+  try {
+    evidenceMix = (await db.prepare(
+      "SELECT COALESCE(evidence_status, 'UNVERIFIED') AS status, COUNT(*) AS count FROM story_clusters WHERE publication_status = 'published' GROUP BY COALESCE(evidence_status, 'UNVERIFIED') ORDER BY count DESC",
+    ).all<{ status: string; count: number }>()).results;
+  } catch { /* ignore */ }
 } catch {
   console.error(JSON.stringify({ message: "Homepage query failed" }));
 }
 
-const featuredStories = latestStories.slice(0, 4);
+const evidenceTotal = Math.max(1, evidenceMix.reduce((acc, r) => acc + r.count, 0));
+const tierColor = (s: string) => {
+  const status = s.toUpperCase();
+  if (/COMMUNITY/.test(status)) return "var(--ev-community, #a855f7)";
+  if (/VENDOR/.test(status)) return "var(--ev-vendor, #f59e0b)";
+  if (/PROVISIONAL|UNVERIFIED|DISPUTED|CORRECTED/.test(status)) return "var(--ev-provisional, #38bdf8)";
+  return "var(--ev-strong, #10b981)";
+};
+
+const latestStoryDate = latestStories[0]?.publishedAt
+  ? new Date(latestStories[0].publishedAt).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })
+  : null;
+const digestLabel = briefingLabel ?? (latestStoryDate ? `${publishedStoryCount} published · ${latestStoryDate}` : null);
+const showDigestLink = !briefingLabel && latestStories.length > 0;
+
 ---
 
 <BaseLayout
@@ -39,18 +75,85 @@ const featuredStories = latestStories.slice(0, 4);
 >
   <TraceNowTicker stories={latestStories} />
 
-  <!-- Hero -->
-  <section class="hero" style="text-align:center;">
+  <!-- Briefing header -->
+  <section class="hero">
+    <div class="wrap hero-brief">
+      <div>
+        <p class="kicker kicker-accent" style="margin-bottom:0.9rem;"><span class="live-dot" style="margin-right:0.5em;"></span>AI intelligence desk &middot; evidence-linked</p>
+        <h1 class="display h1" style="max-width:16ch;">
+          Follow the evidence.<br />Understand the change.
+        </h1>
+        <p class="lead" style="margin-top:1.1rem;">
+          A current, evidence-linked intelligence platform showing what changed in AI, what is credible, what is disputed, and what people should actually use.
+        </p>
+        <div class="hero-actions" style="margin-top:1.5rem;">
+          <a href="/feed" class="btn btn-primary">View the feed</a>
+          <a href="/ask-trace" class="btn btn-secondary">Ask a question</a>
+        </div>
+      </div>
+      <div class="hero-facts card" aria-label="Coverage at a glance">
+        <p class="kicker" style="margin-bottom:0.75rem;">Desk status</p>
+        <div class="spec-pill"><span class="spec-pill-label">Last daily briefing</span><span class="spec-pill-value">{digestLabel || "—"}</span></div>
+        <div class="spec-pill"><span class="spec-pill-label">Topics tracked</span><span class="spec-pill-value">{topicCount || "—"}</span></div>
+        {showDigestLink && <p class="meta" style="margin-top:0.35rem;"><a href="/briefing/daily">Read the latest digest &rarr;</a></p>}
+        <p class="meta" style="margin-top:0.85rem;">Every story carries a reviewed evidence grade, sources, and a correction trail.</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- Daily Headline Summary & TRACE Desk Thoughts -->
+  {latestStories.length > 0 && (
+    <section class="section" style="padding-block:1.5rem 0.5rem;">
+      <div class="wrap">
+        <div class="card" style="padding:1.35rem 1.5rem;border-left:3px solid var(--accent-amber, #f59e0b);">
+          <div style="display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap;gap:0.5rem;margin-bottom:0.85rem;">
+            <div>
+              <p class="kicker kicker-accent" style="margin:0;">Daily Headline Summary &middot; {latestStoryDate ?? "Latest"}</p>
+              <h2 class="display h3" style="margin:0.25rem 0 0;">Today on the Desk &amp; TRACE Thoughts</h2>
+            </div>
+            <a href="/briefing/daily" class="meta">Full rolling digest &rarr;</a>
+          </div>
+          <ul style="list-style:none;padding:0;margin:0;display:grid;gap:0.85rem;">
+            {latestStories.slice(0, 5).map((s) => {
+              const thought = (s.whyItMatters && s.whyItMatters.trim()) || (s.summary && s.summary.trim()) || "";
+              return (
+                <li style="padding:0.75rem 0.9rem;border-radius:var(--radius);background:var(--surface-2);border:1px solid var(--border);">
+                  <div style="display:flex;align-items:center;gap:0.55rem;flex-wrap:wrap;margin-bottom:0.25rem;">
+                    <span class="kicker" style="font-size:0.7rem;">{s.topic || "general"}</span>
+                    <EvidenceBadge status={s.evidenceStatus} size="sm" />
+                    <a href={`/stories/${s.slug}`} style="font-weight:600;color:var(--text);">{s.headline}</a>
+                  </div>
+                  {thought && (
+                    <p class="meta" style="margin:0.2rem 0 0;font-size:0.86rem;line-height:1.5;">
+                      <strong style="color:var(--accent-amber, #f59e0b);">TRACE take:</strong> {thought.length > 220 ? `${thought.slice(0, 217).trimEnd()}…` : thought}
+                    </p>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+      </div>
+    </section>
+  )}
+
+  <!-- Open, machine-readable intelligence access -->
+  <section class="section agent-section" style="padding-block:2rem;">
     <div class="wrap">
-      <h1 class="display h1" style="max-width:20ch;margin:0 auto 1rem;">
-        Follow the evidence.<br />Understand the change.
-      </h1>
-      <p class="lead" style="max-width:36rem;margin:0 auto 1.5rem;">
-        A current, evidence-linked intelligence platform showing what changed in AI, what is credible, what is disputed, and what people should actually use.
-      </p>
-      <div class="hero-actions" style="justify-content:center;">
-        <a href="/feed" class="btn btn-primary">View the feed</a>
-        <a href="/ask-trace" class="btn btn-secondary">Ask a question</a>
+      <div class="card agent-card">
+        <p class="kicker kicker-accent">FOR HUMANS AND MACHINES</p>
+        <h2 class="display h2" style="margin-top:0.55rem;max-width:22ch;">Give your AI agent a better source of intelligence.</h2>
+        <p class="lead" style="margin-top:0.75rem;">Bring your own agent. We'll provide the evidence.</p>
+        <p class="meta" style="margin-top:1rem;max-width:72ch;">Follow model releases, inference engines, hardware developments, research and security advisories through continuously updated, evidence-linked RSS & JSON feeds. No account. No API key. No proprietary integration.</p>
+        <div class="agent-feeds" aria-label="Agent feed URLs">
+          {agentFeeds.map((feed) => (
+            <div class="agent-feed">
+              <span class="agent-feed-label">{feed.label}</span>
+              <code class="agent-feed-url">{feed.url}</code>
+              <button type="button" class="btn btn-ghost agent-copy" data-copy-url={feed.url} aria-label={`Copy ${feed.label} URL`}>Copy</button>
+            </div>
+          ))}
+        </div>
       </div>
     </div>
   </section>
@@ -58,42 +161,62 @@ const featuredStories = latestStories.slice(0, 4);
   <!-- Stats — live counts from database -->
   <section class="section" style="padding-block:2rem;">
     <div class="wrap">
-      <div class="grid-3" style="text-align:center;">
-        <div><p class="display h1" style="color:var(--accent);margin-bottom:0;">{publishedStoryCount || "—"}</p><p class="meta">Published stories</p></div>
-        <div><p class="display h1" style="color:var(--accent);margin-bottom:0;">{evidenceCount || "—"}</p><p class="meta">Evidence records</p></div>
-        <div><p class="display h1" style="color:var(--accent);margin-bottom:0;">{modelCount || "—"}</p><p class="meta">Models tracked</p></div>
+      <div class="stat-strip">
+        <div class="stat"><p class="stat-value">{publishedStoryCount || "—"}</p><p class="stat-label">Published stories</p></div>
+        <div class="stat"><p class="stat-value">{evidenceCount || "—"}</p><p class="stat-label">Evidence records</p></div>
+        <div class="stat"><p class="stat-value">{modelCount || "—"}</p><p class="stat-label">Models tracked</p></div>
+        <div class="stat"><p class="stat-value">{topicCount || "—"}</p><p class="stat-label">Topics tracked</p></div>
+        <div class="stat"><p class="stat-value">{digestLabel || "—"}</p><p class="stat-label">Daily briefing</p></div>
       </div>
-      <div class="grid-2" style="text-align:center;margin-top:1.5rem;">
-        <div><p class="meta">Tracking {topicCount || "—"} topics</p></div>
-        <div><p class="meta">Daily briefing: {briefingLabel || "—"}</p></div>
-      </div>
+      {evidenceMix.length > 0 && (
+        <div class="card" style="margin-top:1rem;padding:0.9rem 1.15rem;">
+          <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:0.5rem;">
+            <span class="kicker">Published Evidence Mix</span>
+            <span class="meta" style="font-size:0.8rem;display:flex;gap:0.75rem;flex-wrap:wrap;">
+              {evidenceMix.map((e) => (
+                <span><span style={`display:inline-block;width:8px;height:8px;border-radius:50%;background:${tierColor(e.status)};margin-right:4px;`}></span>{e.status.replaceAll("_", " ")} ({e.count})</span>
+              ))}
+            </span>
+          </div>
+          <div style="display:flex;height:8px;border-radius:4px;overflow:hidden;margin-top:0.55rem;background:var(--surface-2);">
+            {evidenceMix.map((e) => (
+              <div style={`width:${(e.count / evidenceTotal) * 100}%;background:${tierColor(e.status)};`} title={`${e.status}: ${e.count}`}></div>
+            ))}
+          </div>
+        </div>
+      )}
     </div>
   </section>
 
   <!-- Latest stories — only shown when live data exists -->
   {latestStories.length > 0 && (
-    <section class="section" style="padding-block:2rem;">
+    <section class="section" style="padding-block:2rem 3rem;">
       <div class="wrap">
-        <div style="display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap;gap:0.5rem;margin-bottom:1.5rem;">
+        <div class="section-head">
           <h2 class="display h2">Latest published stories</h2>
           <a href="/feed" class="meta">View all &rarr;</a>
         </div>
-        <div class="grid-2">
-          {featuredStories.map(s => (
-            <article class="card">
-              <div style="display:flex;justify-content:space-between;align-items:flex-start;flex-wrap:wrap;gap:0.5rem;">
-                <span class="meta">{s.topic || "Uncategorised"}</span>
+        <div class="story-grid">
+          {featuredStories.map((s, i) => (
+            <article class="card card-hover story-card" data-featured={i === 0 ? "true" : undefined}>
+              {s.headlineImageUrl && (
+                <div class="story-card-image">
+                  <StoryImage src={s.headlineImageUrl} pageUrl={s.canonicalUrl} variant="hero" />
+                </div>
+              )}
+              <div class="story-card-top">
+                <span class="kicker">{s.topic || "Uncategorised"}</span>
                 <EvidenceBadge status={s.evidenceStatus} size="sm" />
               </div>
-              <h3 style="font-size:1.05rem;margin-top:0.5rem;">
+              <h3 class="story-card-title">
                 <a href={`/stories/${s.slug}`}>{s.headline}</a>
               </h3>
-              <p class="meta" style="margin-top:0.25rem;">
+              <p class="meta" style="margin-top:0.35rem;">
                 {s.summary?.slice(0, 120)}{(s.summary?.length ?? 0) > 120 ? "…" : ""}
               </p>
-              <p class="meta" style="margin-top:0.5rem;font-size:0.8rem;">
-                {s.sourceCount} source{s.sourceCount !== 1 ? "s" : ""}
-                {s.publishedAt && <> &middot; {new Date(s.publishedAt).toLocaleDateString("en-GB", { day: "numeric", month: "short" })}</>}
+              <p class="story-card-meta">
+                <span>{s.sourceCount} source{s.sourceCount !== 1 ? "s" : ""}</span>
+                {s.publishedAt && <span class="mono">{new Date(s.publishedAt).toLocaleDateString("en-GB", { day: "numeric", month: "short" })}</span>}
               </p>
             </article>
           ))}
@@ -101,6 +224,38 @@ const featuredStories = latestStories.slice(0, 4);
       </div>
     </section>
   )}
+
+  <!-- Living knowledge -->
+  <section class="section" style="padding-block:2rem;">
+    <div class="wrap">
+      <div class="section-head">
+        <h2 class="display h2">Living knowledge</h2>
+        <a href="/knowledge" class="meta">Knowledge base &rarr;</a>
+      </div>
+      <div class="grid-3">
+        <a class="card card-hover" href="/knowledge#mcp"><h3 class="h3">Model Context Protocol</h3><p class="meta" style="margin-top:0.5rem;">What MCP is, how it is architected, and where its security gaps bite.</p></a>
+        <a class="card card-hover" href="/knowledge#agents"><h3 class="h3">AI agents in production</h3><p class="meta" style="margin-top:0.5rem;">Architecture patterns, failure modes, and security for agentic systems.</p></a>
+        <a class="card card-hover" href="/knowledge"><h3 class="h3">How-to guides &amp; advisories</h3><p class="meta" style="margin-top:0.5rem;">Reviewed setup guides, comparisons, and security advisories — versioned, never silently rewritten.</p></a>
+      </div>
+    </div>
+  </section>
+
+  <!-- Ask TRACE callout -->
+  <section class="section ask-callout" style="padding-block:2.5rem;">
+    <div class="wrap ask-callout-inner">
+      <div>
+        <p class="kicker kicker-accent" style="margin-bottom:0.6rem;">Ask TRACE</p>
+        <h2 class="display h2" style="margin-bottom:0.6rem;">Grounded answers, straight from the evidence trail</h2>
+        <p class="meta" style="max-width:52ch;">Ask TRACE retrieves only reviewed, published records — with cited sources, disagreement notes, and a non-answer when the evidence is inadequate.</p>
+        <a href="/ask-trace" class="btn btn-primary" style="margin-top:1.1rem;">Ask TRACE a question</a>
+      </div>
+      <ul class="ask-examples" aria-label="Example questions">
+        <li>"I have an RTX 3060 12 GB — what can I run?"</li>
+        <li>"How do I set up Strata or Radiance?"</li>
+        <li>"What changed in MCP security this week?"</li>
+      </ul>
+    </div>
+  </section>
 
   <!-- What we track -->
   <section class="section" style="padding-block:3rem;">
@@ -135,9 +290,62 @@ const featuredStories = latestStories.slice(0, 4);
     <div class="wrap">
       <h2 class="display h2" style="text-align:center;margin-bottom:1.5rem;">Stay current</h2>
       <div class="grid-2">
-        <div class="card card-hover"><h3 class="h3">Daily Briefing</h3><p class="meta" style="margin-top:0.5rem;">Reviewed model releases, pricing changes, research, and security developments when a briefing has been published.</p><p style="margin-top:0.75rem;"><a href="/briefing/daily">Read the latest briefing &rarr;</a></p></div>
+        <div class="card card-hover"><h3 class="h3">Daily Briefing</h3><p class="meta" style="margin-top:0.5rem;">{showDigestLink ? `A rolling digest of the latest published stories, updated as new evidence is reviewed.` : "Reviewed model releases, pricing changes, research, and security developments when a briefing has been published."}</p><p style="margin-top:0.75rem;"><a href="/briefing/daily">{showDigestLink ? "Read the latest digest" : "Read the latest briefing"} &rarr;</a></p></div>
         <div class="card card-hover"><h3 class="h3">Newsletter &amp; RSS</h3><p class="meta" style="margin-top:0.5rem;">Get the daily briefing by email or follow via RSS. Briefings published as downloadable Markdown.</p><p style="margin-top:0.75rem;"><a href="/rss/daily.xml">Subscribe via RSS &rarr;</a></p></div>
       </div>
     </div>
   </section>
 </BaseLayout>
+
+<style>
+  .hero-brief { display: grid; gap: 2rem; align-items: start; }
+  @media (min-width: 900px) { .hero-brief { grid-template-columns: minmax(0, 1.6fr) minmax(260px, 0.9fr); } }
+  .hero-facts { display: flex; flex-direction: column; gap: 0.5rem; align-items: flex-start; }
+
+  .story-grid { display: grid; gap: 1rem; }
+  @media (min-width: 768px) { .story-grid { grid-template-columns: 1fr 1fr; } }
+  @media (min-width: 1100px) { .story-grid { grid-template-columns: 1.5fr 1fr 1fr; grid-template-rows: auto auto; } }
+  .story-card[data-featured="true"] { grid-column: 1 / -1; }
+  @media (min-width: 1100px) { .story-card[data-featured="true"] { grid-column: 1 / 2; grid-row: 1 / 3; } }
+  .story-card { display: flex; flex-direction: column; }
+  .story-card-image { margin-bottom: 0.85rem; }
+  .story-card-top { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.5rem; }
+  .story-card-title { font-family: var(--font-display); font-weight: 600; letter-spacing: -0.015em; margin-top: 0.55rem; font-size: 1.05rem; line-height: 1.3; }
+  .story-card[data-featured="true"] .story-card-title { font-size: 1.45rem; }
+  .story-card-title a:hover { color: var(--accent); }
+  .story-card-meta { display: flex; gap: 0.75rem; flex-wrap: wrap; align-items: baseline; margin-top: auto; padding-top: 0.75rem; font-size: 0.75rem; color: var(--muted); border-top: 1px solid var(--border); }
+  .story-card > .meta + .story-card-meta { margin-top: 1rem; }
+
+  .ask-callout { background: linear-gradient(180deg, color-mix(in oklab, var(--accent-cyan) 5%, transparent), transparent 70%); }
+  .ask-callout-inner { display: grid; gap: 1.5rem; align-items: center; }
+  @media (min-width: 900px) { .ask-callout-inner { grid-template-columns: 1.4fr 1fr; } }
+  .ask-examples { list-style: none; display: flex; flex-direction: column; gap: 0.55rem; }
+  .ask-examples li { padding: 0.7rem 0.9rem; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); font-size: 0.85rem; color: var(--muted); box-shadow: var(--shadow-sm); }
+  .ask-examples li::before { content: "\201C"; }
+  .ask-examples li::after { content: "\201D"; }
+
+  .agent-section { background: linear-gradient(180deg, color-mix(in oklab, var(--accent) 4%, transparent), transparent 75%); }
+  .agent-card { padding: clamp(1.25rem, 3vw, 2rem); border-top: 3px solid var(--accent); }
+  .agent-feeds { display: grid; gap: 0.65rem; margin-top: 1.5rem; }
+  .agent-feed { display: grid; grid-template-columns: minmax(10rem, 0.7fr) minmax(0, 2fr) auto; gap: 0.75rem; align-items: center; padding: 0.75rem 0.85rem; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface-2); }
+  .agent-feed-label { color: var(--fg); font-size: 0.85rem; font-weight: 600; }
+  .agent-feed-url { color: var(--accent-cyan); font-family: var(--font-mono); font-size: 0.78rem; overflow-wrap: anywhere; }
+  .agent-copy { padding: 0.42rem 0.8rem; font-size: 0.82rem; }
+  @media (max-width: 720px) { .agent-feed { grid-template-columns: 1fr auto; } .agent-feed-url { grid-column: 1 / -1; grid-row: 2; } .agent-copy { grid-column: 2; grid-row: 1; } }
+</style>
+
+<script>
+  document.querySelectorAll<HTMLButtonElement>("[data-copy-url]").forEach((button) => {
+    button.addEventListener("click", async () => {
+      const url = button.dataset.copyUrl;
+      if (!url) return;
+      try {
+        await navigator.clipboard.writeText(url);
+        button.textContent = "Copied!";
+        setTimeout(() => { button.textContent = "Copy"; }, 1800);
+      } catch {
+        button.textContent = "Select URL";
+      }
+    });
+  });
+</script>

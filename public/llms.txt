@@ -1,0 +1,64 @@
+# The Trace Manifest
+
+> Bring your own agent. We'll provide the evidence.
+
+The Trace Manifest is an evidence-linked AI and local-AI intelligence desk.
+Every published claim carries an evidence trail: stories are machine-collected,
+human-reviewed before publication, and graded with an explicit evidence status.
+Corrections are permanent, public, and versioned — nothing is silently edited.
+
+## Evidence grading
+
+Each story carries exactly one evidence status (never removed, only changed via a logged correction):
+
+- `confirmed` — verified against multiple independent, high-quality sources.
+- `strongly_supported` — multiple credible sources agree; no material contradiction.
+- `provisionally_supported` — supported by at least one source independent of whoever made the claim.
+- `vendor_reported` — the claim comes from the company, project or authors behind the work (including preprints); not independently verified.
+- `community_reported` — community/benchmark claims without reproduction by us.
+- `disputed` — credible sources materially disagree; read the story body.
+- `corrected` — a published claim was fixed; the correction is on the record.
+- `superseded` / `outdated` — replaced by newer evidence; excluded from feeds.
+
+Stories are only published after human review (`reviewed_by` / `reviewed_at`
+are recorded), and future-dated or unreviewed items never appear in public
+feeds. Retraction and supersession policies are described at /methodology.
+
+## Machine-readable endpoints
+
+- RSS 2.0 (autodiscoverable, newest-first, `content:encoded` with source links):
+  - https://thetracemanifest.com/rss/daily.xml — latest published stories (all topics)
+  - https://thetracemanifest.com/rss/models.xml — models feed
+  - https://thetracemanifest.com/rss/hardware.xml — hardware feed
+  - https://thetracemanifest.com/rss/engines.xml — inference engines feed
+  - https://thetracemanifest.com/rss/security.xml — AI security feed
+  - https://thetracemanifest.com/rss/research.xml — research feed
+  - https://thetracemanifest.com/rss/corrections.xml — corrections ledger (permanent IDs, what changed and when)
+- Structured agent feed (JSON, CORS-enabled, `Cache-Control: public, max-age=300`):
+  - https://thetracemanifest.com/api/v1/feed.json
+  - Optional query parameters: `?topic=models|hardware|engines|security|research|agents|policy`, `?limit=50` (default 50, max 100).
+  - Includes per-item `evidence_status`, `source_class`, `primary_source_url`, plus a `recent_corrections` array so agents can self-correct.
+  - The previous numeric score field has been removed; use `evidence_status` for the public grade.
+
+- Technical library (JSON, CORS-enabled): software releases, security advisories, documentation changes, engineering posts, models and papers
+  - https://thetracemanifest.com/api/v1/library.json
+  - Search with `?q=vllm+kv+cache`. Filters: `type=release|security|docs|engineering|model|paper`, `project=owner/repo`, `since=YYYY-MM-DD`, `current=1` (hide superseded releases), `limit` (default 50, max 100), `offset`.
+  - Each record links to its original source and lists facts with word-for-word quotes. These are reference records, not reviewed stories, and carry no evidence status. `review` says whether an editor approved the record or it was recorded automatically from the official source.
+
+## Human pages for agents to cite
+
+- https://thetracemanifest.com/hardware — local-AI hardware guidance and rig builder
+- https://thetracemanifest.com/models — model catalogue with TRACE scoring
+- https://thetracemanifest.com/ask-trace — evidence-linked answers with cited sources
+- https://thetracemanifest.com/library?q=<search> — technical library, searchable by plain link
+- https://thetracemanifest.com/methodology — collection, review, grading and corrections policy
+- https://thetracemanifest.com/corrections — the public corrections ledger
+- https://thetracemanifest.com/stories/<slug> — individual story pages with full source lists
+
+## Citation guidance
+
+- Prefer citing the story page (stable slug) plus the story's primary source link.
+- Quote the evidence status alongside any claim you relay; do not upgrade it.
+- If you previously ingested a story, check `/rss/corrections.xml` or
+  `/api/v1/feed.json` → `recent_corrections` before repeating it.
+- Attribution: "The Trace Manifest" (https://thetracemanifest.com).

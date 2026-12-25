@@ -637,8 +637,12 @@ export async function executeBackfill(env: BackfillEnv, batchId: string, planHas
         counters.dependencyWaits++;
       } else {
         const retryCount = Number(item.retry_count ?? 0) + 1;
-        outcome = error instanceof SourceRetrievalError && ["url_ineligible", "redirect_rejected", "content_type_rejected", "response_status_rejected", "response_too_large", "content_invalid"].includes(error.code) ? "excluded" : retryCount >= BACKFILL_CEILINGS.maxRetries ? "failed_terminal" : "failed_retryable";
+        outcome = error instanceof SourceRetrievalError && ["url_ineligible", "redirect_rejected", "content_type_rejected", "response_status_rejected", "response_too_large", "content_invalid"].includes(error.code) ? "excluded"
+          // An uncertain metadata commit is settled by reconciliation, never by a retry.
+          : error instanceof SourceCaptureError && error.code === "storage_reconciliation_required" ? "held_for_review"
+          : retryCount >= BACKFILL_CEILINGS.maxRetries ? "failed_terminal" : "failed_retryable";
         if (outcome === "failed_retryable") counters.retries++;
+        if (outcome === "held_for_review") counters.reviewHolds++;
       }
     }
     const operationCount = sourceDocumentVersionId

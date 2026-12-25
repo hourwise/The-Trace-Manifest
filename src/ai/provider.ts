@@ -267,6 +267,8 @@ export interface TraceAIConfig {
   // Provider config
   provider: "deepseek";
   deepseekApiKey: string;       // Server-side only, never exposed
+  useOpenRouter?: boolean;
+  openrouterModel?: string;
 
   // Model routing
   publicModel: TraceModelId;

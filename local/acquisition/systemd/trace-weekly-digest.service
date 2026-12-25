@@ -1,0 +1,13 @@
+[Unit]
+Description=TRACE Weekly AI & Local-AI Digest Email Dispatch (Fasthosts SMTP)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/Projects/TRACE/consolidate
+Environment=PATH=%h/.nvm/versions/node/v24.22.3/bin:/usr/local/bin:/usr/bin:/bin
+Environment=TRACE_LOCAL_DATA_ROOT=/mnt/trace-data/local-acquisition
+ExecStart=/usr/bin/bash -lc 'set -a && source "$HOME/.config/trace-importer.env" && set +a && node --experimental-strip-types local/acquisition/weekly-digest.ts --send'
+StandardOutput=journal
+StandardError=journal

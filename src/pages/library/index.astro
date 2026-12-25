@@ -1,0 +1,100 @@
+---
+import BaseLayout from "../../layouts/BaseLayout.astro";
+import { libraryProjects, RECORD_LABELS, RECORD_TYPES, searchTechnicalLibrary, type RecordType, type TechnicalRecord } from "../../lib/server/technical-library";
+
+export const prerender = false;
+const PAGE_SIZE = 50;
+const params = Astro.url.searchParams;
+const q = (params.get("q") ?? "").trim().slice(0, 200);
+const type = RECORD_TYPES.includes(params.get("type") as RecordType) ? (params.get("type") as RecordType) : null;
+const project = /^[\w.-]+\/[\w.-]+$/.test(params.get("project") ?? "") ? params.get("project") : null;
+const page = Math.min(Math.max(Number.parseInt(params.get("page") ?? "1", 10) || 1, 1), 1000);
+
+let records: TechnicalRecord[] = [];
+let total = 0;
+let projects: Array<{ project: string; n: number }> = [];
+let unavailable = false;
+try {
+  const db = Astro.locals.runtime.env.DB;
+  [{ records, total }, projects] = await Promise.all([
+    searchTechnicalLibrary(db, { q, type, project, limit: PAGE_SIZE, offset: (page - 1) * PAGE_SIZE }),
+    libraryProjects(db),
+  ]);
+} catch {
+  unavailable = true;
+  Astro.response.status = 503;
+  console.error(JSON.stringify({ message: "technical library query failed" }));
+}
+const link = (changes: Record<string, string | null>) => {
+  const next = new URLSearchParams();
+  for (const [key, value] of Object.entries({ q, type, project, ...changes })) if (value) next.set(key, value);
+  const search = next.toString();
+  return search ? `/library?${search}` : "/library";
+};
+const pages = Math.ceil(total / PAGE_SIZE);
+---
+
+<BaseLayout title={q ? `${q} — Technical Library` : "Technical Library"} description="Searchable reference list of AI software releases, security advisories, documentation changes, engineering posts, models and papers, each linked to its source.">
+  <div class="wrap" style="max-width:60rem;padding-top:1.5rem;">
+    <h1>Technical Library</h1>
+    <p class="lead">Releases, security advisories, model cards and papers, each linked to its source. This is a reference list, not news.</p>
+
+    <form method="get" action="/library" role="search" class="lib-search">
+      <label class="field"><span class="sr-only">Search the library</span>
+        <input type="search" name="q" value={q} maxlength="200" placeholder="Search, for example: vllm kv cache" />
+      </label>
+      <label class="field"><span class="sr-only">Project</span>
+        <select name="project">
+          <option value="">All projects</option>
+          {projects.map((item) => <option value={item.project} selected={item.project === project}>{item.project} ({item.n})</option>)}
+        </select>
+      </label>
+      {type && <input type="hidden" name="type" value={type} />}
+      <button class="btn btn-primary" type="submit">Search</button>
+    </form>
+
+    <nav class="chip-row" aria-label="Record type">
+      <a class:list={["chip", { active: !type }]} href={link({ type: null })} aria-current={!type ? "true" : undefined}>All</a>
+      {RECORD_TYPES.map((item) => <a class:list={["chip", { active: type === item }]} href={link({ type: item })} aria-current={type === item ? "true" : undefined}>{RECORD_LABELS[item]}</a>)}
+    </nav>
+
+    {unavailable
+      ? <p>The library is temporarily unavailable. Please try again shortly.</p>
+      : <p class="meta" role="status" style="margin-top:0.75rem;">{total === 1 ? "1 record" : `${total.toLocaleString("en-GB")} records`}{q && ` for “${q}”`}{(q || type || project) && <> · <a href="/library">Clear</a></>}</p>}
+    {!unavailable && total === 0 && <p>Nothing matches. Try fewer words, or <a href="/ask-trace">ask TRACE</a>.</p>}
+
+    <ul class="lib-list">
+      {records.map((record) => (
+        <li>
+          <p class="meta"><time datetime={record.publishedAt}>{record.publishedAt.slice(0, 10)}</time> · {RECORD_LABELS[record.record]}{record.supersededBy && ` · Replaced by ${record.supersededBy}`}</p>
+          <a class="lib-title" href={`/library/${record.id}`}>{record.title}</a>
+          <a class="lib-source" href={record.url} rel="noopener noreferrer" aria-label={`Source for ${record.title}`}>Source ↗</a>
+        </li>
+      ))}
+    </ul>
+
+    {pages > 1 && (
+      <nav class="lib-pages" aria-label="Pages">
+        {page > 1 ? <a href={link({ page: String(page - 1) })} rel="prev">← Newer</a> : <span></span>}
+        <span class="meta">Page {page} of {pages}</span>
+        {page < pages ? <a href={link({ page: String(page + 1) })} rel="next">Older →</a> : <span></span>}
+      </nav>
+    )}
+    <p class="meta" style="margin-top:2rem;">Using an AI agent? The same search is available as <a href={`/api/v1/library.json${q ? `?q=${encodeURIComponent(q)}` : ""}`}>JSON</a>. See <a href="/llms.txt">llms.txt</a>.</p>
+  </div>
+</BaseLayout>
+
+<style>
+  .lib-search { display: flex; flex-wrap: wrap; gap: 0.6rem; margin: 1.25rem 0 0.9rem; }
+  .lib-search .field:first-child { flex: 1 1 18rem; }
+  .lib-search select { background: var(--surface); color: var(--fg); border: 0; max-width: 15rem; min-height: 36px; }
+  .chip { display: inline-flex; align-items: center; text-decoration: none; }
+  .lib-list { list-style: none; padding: 0; margin: 0.75rem 0 0; border-top: 1px solid var(--border); }
+  .lib-list li { display: grid; grid-template-columns: 13rem 1fr auto; gap: 0.75rem; align-items: baseline; padding: 0.5rem 0; border-bottom: 1px solid var(--border); }
+  .lib-list p { margin: 0; }
+  .lib-title { overflow-wrap: anywhere; font-size: 0.92rem; }
+  .lib-source { font-size: 0.78rem; white-space: nowrap; }
+  .lib-pages { display: flex; justify-content: space-between; margin-top: 1rem; }
+  .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  @media (max-width: 640px) { .lib-list li { grid-template-columns: 1fr auto; gap: 0.15rem 0.75rem; } .lib-list li p { grid-column: 1 / -1; } }
+</style>

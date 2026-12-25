@@ -1,0 +1,663 @@
+{
+ "version": 1,
+ "sources": [
+  {
+   "id": "gh-llama.cpp",
+   "name": "ggml-org/llama.cpp",
+   "url": "https://github.com/ggml-org/llama.cpp/releases.atom",
+   "record": "release",
+   "sourceClass": "official",
+   "maxPerRun": 10,
+   "kind": "feed"
+  },
+  {
+   "id": "gh-vllm",
+   "name": "vllm-project/vllm",
+   "url": "https://github.com/vllm-project/vllm/releases.atom",
+   "record": "release",
+   "sourceClass": "official",
+   "maxPerRun": 2,
+   "kind": "feed"
+  },
+  {
+   "id": "gh-ollama",
+   "name": "ollama/ollama",
+   "url": "https://github.com/ollama/ollama/releases.atom",
+   "record": "release",
+   "sourceClass": "official",
+   "maxPerRun": 2,
+   "kind": "feed"
+  },
+  {
+   "id": "gh-sglang",
+   "name": "sgl-project/sglang",
+   "url": "https://github.com/sgl-project/sglang/releases.atom",
+   "record": "release",
+   "sourceClass": "official",
+   "maxPerRun": 2,
+   "kind": "feed"
+  },
+  {
+   "id": "gh-tensorrt-llm",
+   "name": "NVIDIA/TensorRT-LLM",
+   "url": "https://github.com/NVIDIA/TensorRT-LLM/releases.atom",
+   "record": "release",
+   "sourceClass": "official",
+   "maxPerRun": 2,
+   "kind": "feed"
+  },
+  {
+   "id": "gh-mlx",
+   "name": "ml-explore/mlx",
+   "url": "https://github.com/ml-explore/mlx/releases.atom",
+   "record": "release",
+   "sourceClass": "official",
+   "maxPerRun": 2,
+   "kind": "feed"
+  },
+  {
+   "id": "gh-mlx-lm",
+   "name": "ml-explore/mlx-lm",
+   "url": "https://github.com/ml-explore/mlx-lm/releases.atom",
+   "record": "release",
+   "sourceClass": "official",
+   "maxPerRun": 2,
+   "kind": "feed"
+  },
+  {
+   "id": "gh-ktransformers",
+   "name": "kvcache-ai/ktransformers",
+   "url": "https://github.com/kvcache-ai/ktransformers/releases.atom",
+   "record": "release",
+   "sourceClass": "official",
+   "maxPerRun": 2,
+   "kind": "feed"
+  },
+  {
+   "id": "gh-exllamav3",
+   "name": "turboderp-org/exllamav3",
+   "url": "https://github.com/turboderp-org/exllamav3/releases.atom",
+   "record": "release",
+   "sourceClass": "official",
+   "maxPerRun": 2,
+   "kind": "feed"
+  },
+  {
+   "id": "gh-koboldcpp",
+   "name": "LostRuins/koboldcpp",
+   "url": "https://github.com/LostRuins/koboldcpp/releases.atom",
+   "record": "release",
+   "sourceClass": "official",
+   "maxPerRun": 2,
+   "kind": "feed"
+  },
+  {
+   "id": "gh-comfyui",
+   "name": "Comfy-Org/ComfyUI",
+   "url": "https://github.com/Comfy-Org/ComfyUI/releases.atom",
+   "record": "release",
+   "sourceClass": "official",
+   "maxPerRun": 2,
+   "kind": "feed"
+  },
+  {
+   "id": "gh-open-webui",
+   "name": "open-webui/open-webui",
+   "url": "https://github.com/open-webui/open-webui/releases.atom",
+   "record": "release",
+   "sourceClass": "official",
+   "maxPerRun": 2,
+   "kind": "feed"
+  },
+  {
+   "id": "gh-unsloth",
+   "name": "unslothai/unsloth",
+   "url": "https://github.com/unslothai/unsloth/releases.atom",
+   "record": "release",
+   "sourceClass": "official",
+   "maxPerRun": 2,
+   "kind": "feed"
+  },
+  {
+   "id": "gh-transformers",
+   "name": "huggingface/transformers",
+   "url": "https://github.com/huggingface/transformers/releases.atom",
+   "record": "release",
+   "sourceClass": "official",
+   "maxPerRun": 2,
+   "kind": "feed"
+  },
+  {
+   "id": "gh-diffusers",
+   "name": "huggingface/diffusers",
+   "url": "https://github.com/huggingface/diffusers/releases.atom",
+   "record": "release",
+   "sourceClass": "official",
+   "maxPerRun": 2,
+   "kind": "feed"
+  },
+  {
+   "id": "gh-peft",
+   "name": "huggingface/peft",
+   "url": "https://github.com/huggingface/peft/releases.atom",
+   "record": "release",
+   "sourceClass": "official",
+   "maxPerRun": 2,
+   "kind": "feed"
+  },
+  {
+   "id": "gh-llm-compressor",
+   "name": "vllm-project/llm-compressor",
+   "url": "https://github.com/vllm-project/llm-compressor/releases.atom",
+   "record": "release",
+   "sourceClass": "official",
+   "maxPerRun": 2,
+   "kind": "feed"
+  },
+  {
+   "id": "gh-openvino",
+   "name": "openvinotoolkit/openvino",
+   "url": "https://github.com/openvinotoolkit/openvino/releases.atom",
+   "record": "release",
+   "sourceClass": "official",
+   "maxPerRun": 2,
+   "kind": "feed"
+  },
+  {
+   "id": "gh-onnxruntime",
+   "name": "microsoft/onnxruntime",
+   "url": "https://github.com/microsoft/onnxruntime/releases.atom",
+   "record": "release",
+   "sourceClass": "official",
+   "maxPerRun": 2,
+   "kind": "feed"
+  },
+  {
+   "id": "gh-pytorch",
+   "name": "pytorch/pytorch",
+   "url": "https://github.com/pytorch/pytorch/releases.atom",
+   "record": "release",
+   "sourceClass": "official",
+   "maxPerRun": 2,
+   "kind": "feed"
+  },
+  {
+   "id": "gh-litellm",
+   "name": "BerriAI/litellm",
+   "url": "https://github.com/BerriAI/litellm/releases.atom",
+   "record": "release",
+   "sourceClass": "official",
+   "maxPerRun": 1,
+   "kind": "feed"
+  },
+  {
+   "id": "gh-langchain",
+   "name": "langchain-ai/langchain",
+   "url": "https://github.com/langchain-ai/langchain/releases.atom",
+   "record": "release",
+   "sourceClass": "official",
+   "maxPerRun": 1,
+   "kind": "feed"
+  },
+  {
+   "id": "gh-llama_index",
+   "name": "run-llama/llama_index",
+   "url": "https://github.com/run-llama/llama_index/releases.atom",
+   "record": "release",
+   "sourceClass": "official",
+   "maxPerRun": 1,
+   "kind": "feed"
+  },
+  {
+   "id": "gh-autogen",
+   "name": "microsoft/autogen",
+   "url": "https://github.com/microsoft/autogen/releases.atom",
+   "record": "release",
+   "sourceClass": "official",
+   "maxPerRun": 1,
+   "kind": "feed"
+  },
+  {
+   "id": "gh-lm-evaluation-harness",
+   "name": "EleutherAI/lm-evaluation-harness",
+   "url": "https://github.com/EleutherAI/lm-evaluation-harness/releases.atom",
+   "record": "release",
+   "sourceClass": "official",
+   "maxPerRun": 2,
+   "kind": "feed"
+  },
+  {
+   "id": "gh-modelcontextprotocol",
+   "name": "modelcontextprotocol/modelcontextprotocol",
+   "url": "https://github.com/modelcontextprotocol/modelcontextprotocol/releases.atom",
+   "record": "release",
+   "sourceClass": "official",
+   "maxPerRun": 2,
+   "kind": "feed"
+  },
+  {
+   "id": "gh-servers",
+   "name": "modelcontextprotocol/servers",
+   "url": "https://github.com/modelcontextprotocol/servers/releases.atom",
+   "record": "release",
+   "sourceClass": "official",
+   "maxPerRun": 1,
+   "kind": "feed"
+  },
+  {
+   "id": "gh-typescript-sdk",
+   "name": "modelcontextprotocol/typescript-sdk",
+   "url": "https://github.com/modelcontextprotocol/typescript-sdk/releases.atom",
+   "record": "release",
+   "sourceClass": "official",
+   "maxPerRun": 2,
+   "kind": "feed"
+  },
+  {
+   "id": "gh-openai-agents-python",
+   "name": "openai/openai-agents-python",
+   "url": "https://github.com/openai/openai-agents-python/releases.atom",
+   "record": "release",
+   "sourceClass": "official",
+   "maxPerRun": 1,
+   "kind": "feed"
+  },
+  {
+   "id": "gh-codex",
+   "name": "openai/codex",
+   "url": "https://github.com/openai/codex/releases.atom",
+   "record": "release",
+   "sourceClass": "official",
+   "maxPerRun": 1,
+   "kind": "feed"
+  },
+  {
+   "id": "gh-claude-code",
+   "name": "anthropics/claude-code",
+   "url": "https://github.com/anthropics/claude-code/releases.atom",
+   "record": "release",
+   "sourceClass": "official",
+   "maxPerRun": 2,
+   "kind": "feed"
+  },
+  {
+   "id": "gh-gemini-cli",
+   "name": "google-gemini/gemini-cli",
+   "url": "https://github.com/google-gemini/gemini-cli/releases.atom",
+   "record": "release",
+   "sourceClass": "official",
+   "maxPerRun": 1,
+   "kind": "feed"
+  },
+  {
+   "id": "gh-qwen-code",
+   "name": "QwenLM/qwen-code",
+   "url": "https://github.com/QwenLM/qwen-code/releases.atom",
+   "record": "release",
+   "sourceClass": "official",
+   "maxPerRun": 1,
+   "kind": "feed"
+  },
+  {
+   "id": "gh-cline",
+   "name": "cline/cline",
+   "url": "https://github.com/cline/cline/releases.atom",
+   "record": "release",
+   "sourceClass": "official",
+   "maxPerRun": 1,
+   "kind": "feed"
+  },
+  {
+   "id": "gh-aider",
+   "name": "Aider-AI/aider",
+   "url": "https://github.com/Aider-AI/aider/releases.atom",
+   "record": "release",
+   "sourceClass": "official",
+   "maxPerRun": 2,
+   "kind": "feed"
+  },
+  {
+   "id": "claude-release-notes",
+   "name": "Claude release notes",
+   "url": "https://platform.claude.com/docs/en/release-notes/feed.xml",
+   "record": "docs",
+   "sourceClass": "official",
+   "maxPerRun": 5,
+   "kind": "feed"
+  },
+  {
+   "id": "openai-developers",
+   "name": "OpenAI Developers",
+   "url": "https://developers.openai.com/rss.xml",
+   "record": "docs",
+   "sourceClass": "official",
+   "maxPerRun": 5,
+   "kind": "feed"
+  },
+  {
+   "id": "cohere-changelog",
+   "name": "Cohere changelog",
+   "url": "https://docs.cohere.com/changelog.rss",
+   "record": "docs",
+   "sourceClass": "official",
+   "maxPerRun": 5,
+   "kind": "feed"
+  },
+  {
+   "id": "vllm-blog",
+   "name": "vLLM blog",
+   "url": "https://vllm.ai/blog/rss.xml",
+   "record": "engineering",
+   "sourceClass": "official",
+   "maxPerRun": 5,
+   "kind": "feed"
+  },
+  {
+   "id": "rocm-blogs",
+   "name": "AMD ROCm blogs",
+   "url": "https://rocm.blogs.amd.com/blog/atom.xml",
+   "record": "engineering",
+   "sourceClass": "official",
+   "maxPerRun": 5,
+   "kind": "feed"
+  },
+  {
+   "id": "gpuopen",
+   "name": "AMD GPUOpen",
+   "url": "https://gpuopen.com/feed.xml",
+   "record": "engineering",
+   "sourceClass": "official",
+   "maxPerRun": 5,
+   "kind": "feed"
+  },
+  {
+   "id": "nvidia-technical",
+   "name": "NVIDIA Technical Blog",
+   "url": "https://developer.nvidia.com/blog/feed",
+   "record": "engineering",
+   "sourceClass": "official",
+   "maxPerRun": 5,
+   "kind": "feed"
+  },
+  {
+   "id": "lmstudio",
+   "name": "LM Studio",
+   "url": "https://lmstudio.ai/rss.xml",
+   "record": "engineering",
+   "sourceClass": "official",
+   "maxPerRun": 5,
+   "kind": "feed"
+  },
+  {
+   "id": "ollama-blog",
+   "name": "Ollama blog",
+   "url": "https://ollama.com/blog/rss.xml",
+   "record": "engineering",
+   "sourceClass": "official",
+   "maxPerRun": 5,
+   "kind": "feed"
+  },
+  {
+   "id": "mcp-blog",
+   "name": "Model Context Protocol blog",
+   "url": "https://blog.modelcontextprotocol.io/index.xml",
+   "record": "docs",
+   "sourceClass": "official",
+   "maxPerRun": 5,
+   "kind": "feed"
+  },
+  {
+   "id": "pytorch-blog",
+   "name": "PyTorch blog",
+   "url": "https://pytorch.org/feed/",
+   "record": "engineering",
+   "sourceClass": "official",
+   "maxPerRun": 5,
+   "kind": "feed"
+  },
+  {
+   "id": "anyscale",
+   "name": "Anyscale",
+   "url": "https://www.anyscale.com/rss.xml",
+   "record": "engineering",
+   "sourceClass": "official",
+   "maxPerRun": 5,
+   "kind": "feed"
+  },
+  {
+   "id": "eleutherai",
+   "name": "EleutherAI blog",
+   "url": "https://blog.eleuther.ai/index.xml",
+   "record": "engineering",
+   "sourceClass": "official",
+   "maxPerRun": 5,
+   "kind": "feed"
+  },
+  {
+   "id": "trail-of-bits",
+   "name": "Trail of Bits",
+   "url": "https://blog.trailofbits.com/index.xml",
+   "record": "security",
+   "sourceClass": "independent",
+   "maxPerRun": 5,
+   "kind": "feed"
+  },
+  {
+   "id": "embrace-the-red",
+   "name": "Embrace The Red",
+   "url": "https://embracethered.com/blog/index.xml",
+   "record": "security",
+   "sourceClass": "independent",
+   "maxPerRun": 5,
+   "kind": "feed"
+  },
+  {
+   "id": "owasp-genai",
+   "name": "OWASP GenAI",
+   "url": "https://genai.owasp.org/feed/",
+   "record": "security",
+   "sourceClass": "independent",
+   "maxPerRun": 5,
+   "kind": "feed"
+  },
+  {
+   "id": "chips-and-cheese",
+   "name": "Chips and Cheese",
+   "url": "https://chipsandcheese.com/feed",
+   "record": "engineering",
+   "sourceClass": "independent",
+   "maxPerRun": 5,
+   "kind": "feed"
+  },
+  {
+   "id": "adv-vllm",
+   "name": "vllm-project/vllm security advisories",
+   "url": "https://api.github.com/repos/vllm-project/vllm/security-advisories?per_page=10&state=published",
+   "record": "security",
+   "sourceClass": "official",
+   "maxPerRun": 5,
+   "kind": "github-advisories"
+  },
+  {
+   "id": "adv-ollama",
+   "name": "ollama/ollama security advisories",
+   "url": "https://api.github.com/repos/ollama/ollama/security-advisories?per_page=10&state=published",
+   "record": "security",
+   "sourceClass": "official",
+   "maxPerRun": 5,
+   "kind": "github-advisories"
+  },
+  {
+   "id": "adv-llama.cpp",
+   "name": "ggml-org/llama.cpp security advisories",
+   "url": "https://api.github.com/repos/ggml-org/llama.cpp/security-advisories?per_page=10&state=published",
+   "record": "security",
+   "sourceClass": "official",
+   "maxPerRun": 5,
+   "kind": "github-advisories"
+  },
+  {
+   "id": "adv-open-webui",
+   "name": "open-webui/open-webui security advisories",
+   "url": "https://api.github.com/repos/open-webui/open-webui/security-advisories?per_page=10&state=published",
+   "record": "security",
+   "sourceClass": "official",
+   "maxPerRun": 5,
+   "kind": "github-advisories"
+  },
+  {
+   "id": "adv-langchain",
+   "name": "langchain-ai/langchain security advisories",
+   "url": "https://api.github.com/repos/langchain-ai/langchain/security-advisories?per_page=10&state=published",
+   "record": "security",
+   "sourceClass": "official",
+   "maxPerRun": 5,
+   "kind": "github-advisories"
+  },
+  {
+   "id": "adv-litellm",
+   "name": "BerriAI/litellm security advisories",
+   "url": "https://api.github.com/repos/BerriAI/litellm/security-advisories?per_page=10&state=published",
+   "record": "security",
+   "sourceClass": "official",
+   "maxPerRun": 5,
+   "kind": "github-advisories"
+  },
+  {
+   "id": "adv-transformers",
+   "name": "huggingface/transformers security advisories",
+   "url": "https://api.github.com/repos/huggingface/transformers/security-advisories?per_page=10&state=published",
+   "record": "security",
+   "sourceClass": "official",
+   "maxPerRun": 5,
+   "kind": "github-advisories"
+  },
+  {
+   "id": "adv-comfyui",
+   "name": "Comfy-Org/ComfyUI security advisories",
+   "url": "https://api.github.com/repos/Comfy-Org/ComfyUI/security-advisories?per_page=10&state=published",
+   "record": "security",
+   "sourceClass": "official",
+   "maxPerRun": 5,
+   "kind": "github-advisories"
+  },
+  {
+   "id": "hf-papers",
+   "name": "Hugging Face daily papers",
+   "url": "https://huggingface.co/api/daily_papers?limit=30",
+   "record": "paper",
+   "sourceClass": "community",
+   "maxPerRun": 8,
+   "kind": "hf-papers"
+  },
+  {
+   "id": "hf-trending",
+   "name": "Hugging Face trending models",
+   "url": "https://huggingface.co/api/models?sort=trendingScore&limit=20&full=true",
+   "record": "model",
+   "sourceClass": "community",
+   "maxPerRun": 10,
+   "kind": "hf-models"
+  },
+  {
+   "id": "tech-huggingface-blog",
+   "name": "Hugging Face Blog",
+   "url": "https://huggingface.co/blog/feed.xml",
+   "record": "engineering",
+   "sourceClass": "official",
+   "maxPerRun": 3,
+   "kind": "feed"
+  },
+  {
+   "id": "tech-google-research-blog",
+   "name": "Google Research Blog",
+   "url": "https://research.google/blog/rss/",
+   "record": "engineering",
+   "sourceClass": "official",
+   "maxPerRun": 3,
+   "kind": "feed"
+  },
+  {
+   "id": "tech-together-ai-blog",
+   "name": "Together AI Blog",
+   "url": "https://www.together.ai/blog/rss.xml",
+   "record": "engineering",
+   "sourceClass": "official",
+   "maxPerRun": 3,
+   "kind": "feed"
+  },
+  {
+   "id": "tech-apple-ml",
+   "name": "Apple Machine Learning Research",
+   "url": "https://machinelearning.apple.com/rss.xml",
+   "record": "engineering",
+   "sourceClass": "official",
+   "maxPerRun": 3,
+   "kind": "feed"
+  },
+  {
+   "id": "tech-ms-research",
+   "name": "Microsoft Research Blog",
+   "url": "https://www.microsoft.com/en-us/research/feed/",
+   "record": "engineering",
+   "sourceClass": "official",
+   "maxPerRun": 3,
+   "kind": "feed"
+  },
+  {
+   "id": "tech-bair-blog",
+   "name": "Berkeley AI Research (BAIR)",
+   "url": "https://bair.berkeley.edu/blog/feed.xml",
+   "record": "engineering",
+   "sourceClass": "official",
+   "maxPerRun": 3,
+   "kind": "feed"
+  },
+  {
+   "id": "tech-mlcommons",
+   "name": "MLCommons",
+   "url": "https://mlcommons.org/feed/",
+   "record": "engineering",
+   "sourceClass": "official",
+   "maxPerRun": 3,
+   "kind": "feed"
+  },
+  {
+   "id": "tech-google-developers",
+   "name": "Google Developers Blog",
+   "url": "https://developers.googleblog.com/feeds/posts/default/",
+   "record": "engineering",
+   "sourceClass": "official",
+   "maxPerRun": 3,
+   "kind": "feed"
+  },
+  {
+   "id": "tech-qwen-research",
+   "name": "Qwen Research",
+   "url": "https://qwen.ai/research/rss",
+   "record": "engineering",
+   "sourceClass": "official",
+   "maxPerRun": 3,
+   "kind": "feed"
+  },
+  {
+   "id": "tech-allenai",
+   "name": "Ai2",
+   "url": "https://allenai.org/rss.xml",
+   "record": "engineering",
+   "sourceClass": "official",
+   "maxPerRun": 3,
+   "kind": "feed"
+  },
+  {
+   "id": "news-papers",
+   "name": "arXiv",
+   "url": "https://arxiv.org/",
+   "record": "paper",
+   "sourceClass": "community",
+   "maxPerRun": 3,
+   "minScore": 6,
+   "kind": "news-papers"
+  }
+ ]
+}

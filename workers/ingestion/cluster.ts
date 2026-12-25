@@ -262,7 +262,6 @@ export async function runClustering(
     const clusterTitle = generateClusterTitle(group.items);
     const evidenceStatus = initialEvidenceStatus(group.items);
     const requiresReview = needsHumanReview(group.items);
-    const confidence = calculateClusterConfidence(group);
 
     // Find canonical URL (prefer first Tier A source)
     const primaryItem =
@@ -275,15 +274,14 @@ export async function runClustering(
     const statements: D1PreparedStatement[] = [
       db.prepare(
         `INSERT INTO story_clusters
-         (title, canonical_url, topic, source_class, evidence_status, confidence_score, published_at, needs_human_review, primary_source_key)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+         (title, canonical_url, topic, source_class, evidence_status, published_at, needs_human_review, primary_source_key)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
       ).bind(
         clusterTitle,
         primaryItem.url,
         group.primaryTopic,
         getSourceClass(group.items),
         evidenceStatus,
-        confidence,
         primaryItem.published_at ?? primaryItem.fetched_at,
         requiresReview ? 1 : 0,
         sourceKey,
@@ -335,16 +333,4 @@ function getSourceClass(items: ClassifiedItem[]): string {
   if (classes.has("vendor-reported")) return "vendor";
   if (classes.has("discovery")) return "community";
   return "mixed";
-}
-
-function calculateClusterConfidence(group: ItemGroup): number {
-  // More sources + primary sources = higher confidence
-  const sourceBonus = Math.min(group.items.length * 8, 40);
-  const hasPrimary = group.items.some((i) =>
-    i.source_treatment?.includes("primary")
-  );
-  const primaryBonus = hasPrimary ? 25 : 0;
-  const multiSourceBonus = group.items.length >= 3 ? 15 : 0;
-  const baseConfidence = group.items[0]?.classification?.classificationConfidence ?? 50;
-  return Math.min(100, Math.round(baseConfidence * 0.4 + sourceBonus + primaryBonus + multiSourceBonus));
 }

@@ -1,0 +1,374 @@
+{
+  "version": 1,
+  "feeds": [
+    {
+      "id": "deepmind-blog",
+      "name": "Google DeepMind Blog",
+      "url": "https://deepmind.google/blog/rss.xml",
+      "sourceType": "vendor"
+    },
+    {
+      "id": "openai-news",
+      "name": "OpenAI News",
+      "url": "https://openai.com/news/rss.xml",
+      "sourceType": "vendor"
+    },
+    {
+      "id": "huggingface-blog",
+      "name": "Hugging Face Blog",
+      "url": "https://huggingface.co/blog/feed.xml",
+      "sourceType": "vendor"
+    },
+    {
+      "id": "google-ai-blog",
+      "name": "Google AI Blog",
+      "url": "https://blog.google/innovation-and-ai/technology/ai/rss/",
+      "sourceType": "vendor"
+    },
+    {
+      "id": "apple-ml",
+      "name": "Apple Machine Learning Research",
+      "url": "https://machinelearning.apple.com/rss.xml",
+      "sourceType": "research"
+    },
+    {
+      "id": "nvidia-blog",
+      "name": "NVIDIA Blog",
+      "url": "https://blogs.nvidia.com/feed/",
+      "sourceType": "vendor"
+    },
+    {
+      "id": "ms-research",
+      "name": "Microsoft Research Blog",
+      "url": "https://www.microsoft.com/en-us/research/feed/",
+      "sourceType": "research"
+    },
+    {
+      "id": "bair-blog",
+      "name": "Berkeley AI Research (BAIR)",
+      "url": "https://bair.berkeley.edu/blog/feed.xml",
+      "sourceType": "research"
+    },
+    {
+      "id": "aws-ml",
+      "name": "AWS Machine Learning Blog",
+      "url": "https://aws.amazon.com/blogs/machine-learning/feed/",
+      "sourceType": "vendor"
+    },
+    {
+      "id": "cloudflare-blog",
+      "name": "Cloudflare Blog",
+      "url": "https://blog.cloudflare.com/rss/",
+      "sourceType": "vendor"
+    },
+    {
+      "id": "mit-tech-review-ai",
+      "name": "MIT Technology Review AI",
+      "url": "https://www.technologyreview.com/topic/artificial-intelligence/feed",
+      "sourceType": "media"
+    },
+    {
+      "id": "arstechnica-ai",
+      "name": "Ars Technica Technology Lab",
+      "url": "https://feeds.arstechnica.com/arstechnica/technology-lab",
+      "sourceType": "media"
+    },
+    {
+      "id": "simon-willison",
+      "name": "Simon Willison Weblog",
+      "url": "https://simonwillison.net/atom/everything/",
+      "sourceType": "media"
+    },
+    {
+      "id": "arxiv-cs-ai",
+      "name": "arXiv cs.AI",
+      "url": "https://export.arxiv.org/api/query?search_query=cat:cs.AI&sortBy=submittedDate&sortOrder=descending&max_results=20",
+      "sourceType": "research"
+    },
+    {
+      "id": "arxiv-cs-lg",
+      "name": "arXiv cs.LG",
+      "url": "https://export.arxiv.org/api/query?search_query=cat:cs.LG&sortBy=submittedDate&sortOrder=descending&max_results=20",
+      "sourceType": "research"
+    },
+    {
+      "id": "google-research-blog",
+      "name": "Google Research Blog",
+      "url": "https://research.google/blog/rss/",
+      "sourceType": "vendor"
+    },
+    {
+      "id": "nvidia-genai-blog",
+      "name": "NVIDIA Technical Blog — GenAI",
+      "url": "https://developer.nvidia.com/blog/category/generative-ai/feed/",
+      "sourceType": "vendor"
+    },
+    {
+      "id": "databricks-release-notes",
+      "name": "Databricks Release Notes",
+      "url": "https://docs.databricks.com/aws/en/feed.xml",
+      "sourceType": "vendor"
+    },
+    {
+      "id": "azure-blog",
+      "name": "Azure Blog",
+      "url": "https://azure.microsoft.com/en-us/blog/feed/",
+      "sourceType": "vendor"
+    },
+    {
+      "id": "github-blog-ai-copilot",
+      "name": "GitHub Blog — AI & Copilot",
+      "url": "https://blog.github.com/feed/",
+      "sourceType": "vendor"
+    },
+    {
+      "id": "nvidia-deep-learning-blog",
+      "name": "NVIDIA Deep Learning Blog",
+      "url": "https://blogs.nvidia.com/blog/category/deep-learning/feed/",
+      "sourceType": "vendor"
+    },
+    {
+      "id": "together-ai-blog",
+      "name": "Together AI Blog",
+      "url": "https://www.together.ai/blog/rss.xml",
+      "sourceType": "vendor"
+    },
+    {
+      "id": "mlcommons",
+      "name": "MLCommons",
+      "url": "https://mlcommons.org/feed/",
+      "sourceType": "research"
+    },
+    {
+      "id": "the-verge-ai",
+      "name": "The Verge AI",
+      "url": "https://www.theverge.com/rss/index.xml",
+      "sourceType": "media"
+    },
+    {
+      "id": "bytebytego",
+      "name": "ByteByteGo",
+      "url": "https://blog.bytebytego.com/feed",
+      "sourceType": "media"
+    },
+    {
+      "id": "product-hunt",
+      "name": "Product Hunt",
+      "url": "https://www.producthunt.com/feed",
+      "sourceType": "other"
+    },
+    {
+      "id": "pragmatic-engineer",
+      "name": "The Pragmatic Engineer",
+      "url": "https://newsletter.pragmaticengineer.com/feed",
+      "sourceType": "media"
+    },
+    {
+      "id": "stratechery",
+      "name": "Stratechery",
+      "url": "https://stratechery.com/feed/",
+      "sourceType": "media"
+    },
+    {
+      "id": "mcp-radar",
+      "name": "MCP Radar",
+      "url": "https://mcp.liqiwa.com/feed.xml",
+      "sourceType": "other"
+    },
+    {
+      "id": "import-ai",
+      "name": "Import AI",
+      "url": "https://importai.substack.com/feed",
+      "sourceType": "research"
+    },
+    {
+      "id": "arxiv-cs-cl",
+      "name": "arXiv cs.CL",
+      "url": "https://export.arxiv.org/api/query?search_query=cat:cs.CL&sortBy=submittedDate&sortOrder=descending&max_results=20",
+      "sourceType": "research"
+    },
+    {
+      "id": "arxiv-cs-cv",
+      "name": "arXiv cs.CV",
+      "url": "https://export.arxiv.org/api/query?search_query=cat:cs.CV&sortBy=submittedDate&sortOrder=descending&max_results=20",
+      "sourceType": "research"
+    },
+    {
+      "id": "arxiv-cs-se",
+      "name": "arXiv cs.SE",
+      "url": "https://export.arxiv.org/api/query?search_query=cat:cs.SE&sortBy=submittedDate&sortOrder=descending&max_results=20",
+      "sourceType": "research"
+    },
+    {
+      "id": "arxiv-stat-ml",
+      "name": "arXiv stat.ML",
+      "url": "https://export.arxiv.org/api/query?search_query=cat:stat.ML&sortBy=submittedDate&sortOrder=descending&max_results=20",
+      "sourceType": "research"
+    },
+    {
+      "id": "fermion-research",
+      "name": "Fermion Research",
+      "url": "https://www.fermionresearch.com/feed.xml",
+      "sourceType": "research"
+    },
+    {
+      "id": "vectorwire-ai",
+      "name": "VectorWire AI",
+      "url": "https://vectorwire.ai/feeds/ai.xml",
+      "sourceType": "media"
+    },
+    {
+      "id": "mistral-news",
+      "name": "Mistral AI News",
+      "url": "https://mistral.ai/news/rss",
+      "sourceType": "vendor"
+    },
+    {
+      "id": "google-cloud-ai",
+      "name": "Google Cloud AI Blog",
+      "url": "https://cloudblog.withgoogle.com/products/ai-machine-learning/rss/",
+      "sourceType": "vendor"
+    },
+    {
+      "id": "google-developers",
+      "name": "Google Developers Blog",
+      "url": "https://developers.googleblog.com/feeds/posts/default/",
+      "sourceType": "vendor"
+    },
+    {
+      "id": "microsoft-ai",
+      "name": "Microsoft AI Blog",
+      "url": "https://news.microsoft.com/source/topics/ai/feed/",
+      "sourceType": "vendor"
+    },
+    {
+      "id": "ibm-research",
+      "name": "IBM Research",
+      "url": "https://research.ibm.com/rss",
+      "sourceType": "research"
+    },
+    {
+      "id": "meta-engineering-ai",
+      "name": "Engineering at Meta - AI Research",
+      "url": "https://engineering.fb.com/category/ai-research/feed/",
+      "sourceType": "vendor"
+    },
+    {
+      "id": "qwen-research",
+      "name": "Qwen Research",
+      "url": "https://qwen.ai/research/rss",
+      "sourceType": "vendor"
+    },
+    {
+      "id": "stability-ai",
+      "name": "Stability AI News",
+      "url": "https://stability.ai/news-updates?format=rss",
+      "sourceType": "vendor"
+    },
+    {
+      "id": "allenai",
+      "name": "Ai2",
+      "url": "https://allenai.org/rss.xml",
+      "sourceType": "research"
+    },
+    {
+      "id": "nvidia-newsroom",
+      "name": "NVIDIA Newsroom",
+      "url": "https://nvidianews.nvidia.com/releases.xml",
+      "sourceType": "vendor"
+    },
+    {
+      "id": "epoch-ai",
+      "name": "Epoch AI",
+      "url": "https://epochai.substack.com/feed",
+      "sourceType": "research"
+    },
+    {
+      "id": "sebastian-raschka",
+      "name": "Ahead of AI",
+      "url": "https://magazine.sebastianraschka.com/feed",
+      "sourceType": "media"
+    },
+    {
+      "id": "latent-space",
+      "name": "Latent Space",
+      "url": "https://latent.space/feed",
+      "sourceType": "media"
+    },
+    {
+      "id": "interconnects",
+      "name": "Interconnects",
+      "url": "https://www.interconnects.ai/feed",
+      "sourceType": "media"
+    },
+    {
+      "id": "semianalysis",
+      "name": "SemiAnalysis",
+      "url": "https://newsletter.semianalysis.com/feed",
+      "sourceType": "media"
+    },
+    {
+      "id": "techcrunch-ai",
+      "name": "TechCrunch AI",
+      "url": "https://techcrunch.com/category/artificial-intelligence/feed/",
+      "sourceType": "media"
+    },
+    {
+      "id": "wired-ai",
+      "name": "WIRED AI",
+      "url": "https://www.wired.com/feed/tag/ai/latest/rss",
+      "sourceType": "media"
+    },
+    {
+      "id": "ieee-spectrum-ai",
+      "name": "IEEE Spectrum AI",
+      "url": "https://spectrum.ieee.org/feeds/topic/artificial-intelligence.rss",
+      "sourceType": "media"
+    },
+    {
+      "id": "next-platform",
+      "name": "The Next Platform",
+      "url": "https://www.nextplatform.com/?lab_viewport=rss",
+      "sourceType": "media"
+    },
+    {
+      "id": "servethehome",
+      "name": "ServeTheHome",
+      "url": "https://www.servethehome.com/feed/",
+      "sourceType": "media"
+    },
+    {
+      "id": "toms-hardware",
+      "name": "Tom's Hardware",
+      "url": "https://www.tomshardware.com/feeds.xml",
+      "sourceType": "media"
+    },
+    {
+      "id": "hacker-news-ai",
+      "name": "Hacker News - LLM",
+      "url": "https://hnrss.org/newest?q=LLM&points=50",
+      "sourceType": "other"
+    },
+    {
+      "id": "anthropic",
+      "name": "Anthropic",
+      "url": "https://www.anthropic.com/sitemap.xml",
+      "sourceType": "vendor",
+      "sitemapMatch": "^https://www\\.anthropic\\.com/(news|research|engineering)/[^/]+$"
+    },
+    {
+      "id": "xai",
+      "name": "xAI",
+      "url": "https://spacexsi.com/sitemap.xml",
+      "sourceType": "vendor",
+      "sitemapMatch": "/news/[^/]+$"
+    },
+    {
+      "id": "cohere",
+      "name": "Cohere",
+      "url": "https://cohere.com/sitemap.xml",
+      "sourceType": "vendor",
+      "sitemapMatch": "^https://cohere\\.com/blog/[^/]+$"
+    }
+  ]
+}

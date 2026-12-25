@@ -1,0 +1,64 @@
+---
+import {
+  formatTimelineDate,
+  loadStoryTimeline,
+  safeHttpUrl,
+  TIMELINE_NO_DATE,
+  type StoryTimeline,
+} from "../lib/server/story-timeline";
+
+interface Props {
+  storyId: number;
+}
+
+const { storyId } = Astro.props;
+let timeline: StoryTimeline = {
+  entries: [],
+  hasIndependentTest: false,
+  caveat: null,
+  shouldRender: false,
+};
+try {
+  const db = Astro.locals.runtime.env.DB;
+  timeline = await loadStoryTimeline(db, Number(storyId));
+} catch {
+  timeline = { entries: [], hasIndependentTest: false, caveat: null, shouldRender: false };
+}
+
+function linkHref(link: { href: string; external: boolean }): string | null {
+  if (link.external) return safeHttpUrl(link.href);
+  return /^\/stories\/[a-z0-9][a-z0-9-]{0,99}$/.test(link.href) ? link.href : null;
+}
+---
+
+{timeline.shouldRender && (
+  <section class="card" data-story-timeline style="margin-top:2rem;">
+    <h2>Timeline</h2>
+    <ol style="padding-left:1.25rem;margin:0;">
+      {timeline.entries.map((entry) => (
+        <li data-timeline-kind={entry.kind} style="margin-bottom:0.75rem;">
+          <span class="meta" style="display:block;font-size:0.78rem;">
+            {formatTimelineDate(entry.date)}
+            {entry.date && entry.dateNote && <> ({entry.dateNote})</>}
+            {!entry.date && entry.dateNote && <> ({entry.dateNote})</>}
+          </span>
+          <span>{entry.text}</span>
+          {entry.links.length > 0 && (
+            <span>
+              {" "}
+              {entry.links.map((link) => {
+                const href = linkHref(link);
+                return href
+                  ? <a href={href} rel="noopener noreferrer">{link.label}</a>
+                  : null;
+              })}
+            </span>
+          )}
+        </li>
+      ))}
+    </ol>
+    {timeline.hasIndependentTest && timeline.caveat && (
+      <p class="meta" data-timeline-caveat style="margin:0.75rem 0 0;">{timeline.caveat}</p>
+    )}
+  </section>
+)}

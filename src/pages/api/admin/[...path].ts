@@ -2,6 +2,8 @@ import type { APIRoute } from "astro";
 import { authenticateAccessRequest, type OperatorRole } from "../../../security/access-auth";
 import { sameOriginRequest } from "../../../security/origin-policy";
 import { signInternalRequest } from "../../../security/internal-signature";
+import { newsEnabled, MAX_NEWS_BODY_BYTES } from "../../../lib/server/news-import/worker";
+import {MAX_IDENTITY_BODY_BYTES} from '../../../lib/server/identity-maintenance/contract';
 
 export const prerender = false;
 
@@ -11,10 +13,10 @@ const READ_ROUTES = new Set([
   "sources", "sources/health", "jobs", "cron-runs", "corrections",
   "published-stories", "clusters", "cluster-sources", "cluster-evidence",
   "assertion-governance-history", "candidates", "social-signals", "related-items",
-  "extraction-runs", "extraction-run",
+  "extraction-runs", "extraction-run", "extract-cluster-claims", "news-import",
 ]);
 const PUBLISH_ROUTES = new Set([
-  "ingest", "classify", "dedup", "cluster", "extract-claims", "detect-conflicts",
+  "ingest", "classify", "dedup", "cluster", "extract-claims", "extract-cluster-claims", "detect-conflicts",
   "correct", "seed-models", "extract-model-data", "publish-story", "withdraw-story",
   "publish-briefing", "archive-cluster",
   "approve-evidence-status",
@@ -26,7 +28,7 @@ const PUBLISH_ROUTES = new Set([
   "assertion-reviewer-decision",
   "knowledge/backfill/snapshot", "knowledge/backfill/plan", "knowledge/backfill/approve",
   "knowledge/backfill/execute", "knowledge/backfill/retry", "knowledge/backfill/recover",
-  "candidates", "social-signals", "related-items",
+  "candidates", "social-signals", "related-items", "news-import", "identity-maintenance",
 ]);
 const READ_ROUTES_WITH_BACKFILL = new Set(["knowledge/backfill/status"]);
 
@@ -37,6 +39,7 @@ interface ProxyEnvironment {
   TRACE_ADMIN_READERS?: string;
   TRACE_ADMIN_PUBLISHERS?: string;
   TRACE_ENVIRONMENT?: string;
+  TRACE_NEWS_IMPORT_ENABLED?: string;
   TRACE_ALLOWED_ORIGINS?: string;
   TRACE_INGESTION_WORKER_URL?: string;
   TRACE_INTERNAL_SERVICE_SECRET?: string;
@@ -137,8 +140,13 @@ export async function handleAdminProxyRequest(
   path: string,
   env: ProxyEnvironment,
 ): Promise<Response> {
+  const boundedIdentityRoute=path==='identity-maintenance';
+  if ((path === "news-import"||boundedIdentityRoute) && env.TRACE_ENVIRONMENT !== "preview") return Response.json({error:boundedIdentityRoute?'identity_preview_only':"news_import_disabled"},{status:503});
   const identity = await authenticateAccessRequest(request, env);
   if (!identity) return Response.json({ error: "Unauthorized" }, { status: 401 });
+  if ((path === "news-import"||boundedIdentityRoute) && identity.role !== "publisher") return Response.json({error:"Forbidden"},{status:403});
+  if ((path === "news-import"||boundedIdentityRoute) && request.method === "POST" && !sameOriginRequest(request,env)) return Response.json({error:"Origin rejected"},{status:403});
+  if(boundedIdentityRoute&&(request.method!=='POST'||new URL(request.url).search))return Response.json({error:'identity_route_contract'},{status:404});
 
   const normalisedPath = normaliseAdminPath(path);
 
@@ -161,12 +169,17 @@ export async function handleAdminProxyRequest(
     return Response.json({ error: "Admin service is not configured." }, { status: 503 });
   }
 
-  const maximumBodyBytes = normalisedPath === "knowledge/backfill/snapshot"
+  const maximumBodyBytes = boundedIdentityRoute?MAX_IDENTITY_BODY_BYTES:normalisedPath === "news-import" ? MAX_NEWS_BODY_BYTES : normalisedPath === "knowledge/backfill/snapshot"
     ? MAX_INVENTORY_SNAPSHOT_BODY_BYTES
     : MAX_BODY_BYTES;
   const body = await boundedBody(request, maximumBodyBytes);
   if (body === null) return Response.json({ error: "Request body is too large." }, { status: 413 });
 
+  if (normalisedPath === "news-import" && request.method === "POST" && !newsEnabled(env)) {
+    let operation: unknown;
+    try { operation = JSON.parse(body).operation; } catch { /* refused below */ }
+    if (operation !== "resolve") return Response.json({error:"news_import_disabled"},{status:503});
+  }
   const incoming = new URL(request.url);
   const pathAndQuery = buildWorkerAdminPath(normalisedPath, incoming.search);
   if (!pathAndQuery) return Response.json({ error: "Malformed admin path." }, { status: 404 });

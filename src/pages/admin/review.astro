@@ -1,5 +1,7 @@
 ﻿---
 import AdminLayout from "../../layouts/AdminLayout.astro";
+import ImportedNewsProposals from "../../components/admin/ImportedNewsProposals.astro";
+import {listNewsProposals,listNewsProposalPage} from "../../lib/server/news-import/service";
 import EvidenceBadge from "../../components/EvidenceBadge.astro";
 import { listRecentlyReviewedClusters, listReviewQueueClusters } from "../../lib/server/review-queue";
 import type { ReviewQueueCluster } from "../../lib/review-queue-contract";
@@ -12,6 +14,15 @@ const editorialAIEnabled = Astro.locals.runtime.env.TRACE_AI_EDITORIAL_ENABLED =
 // controls. The server refuses reader writes either way. The page script stays
 // unconditional (D6) and tolerates the missing buttons.
 const isPublisher = Astro.locals.operator?.role === "publisher";
+let importedProposals:Awaited<ReturnType<typeof listNewsProposals>>=[];
+let importedProposalError:string|null=null;
+let newsNext:string|null=null;const newsView=Astro.url.searchParams.get('news_view')??'held';
+const newsHref=(after:string|null,state=newsView)=>{const url=new URL(Astro.url);url.searchParams.delete('news_version');url.searchParams.set('news_view',state);if(after)url.searchParams.set('news_after',after);else url.searchParams.delete('news_after');return url.pathname+url.search;};
+
+if(isPublisher&&Astro.locals.runtime.env.TRACE_ENVIRONMENT === "preview"){
+  try{const page=await listNewsProposalPage(Astro.locals.runtime.env.DB,{email:Astro.locals.operator!.email,role:"publisher",requestId:"review-queue-read"},{state:newsView,after:Astro.url.searchParams.get("news_after")??"",focus:Astro.url.searchParams.get("news_version")??undefined});importedProposals=page.items;newsNext=page.nextCursor;}
+  catch{importedProposalError="Imported source proposals are unavailable. No review state was changed.";}
+}
 
 // All 10 evidence states with their meanings and review triggers
 const evidenceStates = [
@@ -65,6 +76,8 @@ for (const item of pendingReviews) {
 >
   <div class="wrap">
     <h1>Admin: Review Queue</h1>
+    <p><a href="/admin/stories">Create, reopen or edit a story draft</a></p>
+    {isPublisher&&Astro.locals.runtime.env.TRACE_ENVIRONMENT === "preview"&&<ImportedNewsProposals nextHref={newsNext?newsHref(newsNext):null} startHref={newsHref(null)} reviewLinks={["held","needs_review","rejected"].map(state=>({state,href:newsHref(null,state)}))} items={importedProposals} error={importedProposalError}/>}
     <p class="meta" style="margin-bottom:2rem;">
       <a href="/admin/sources">← Sources</a> &middot; <a href="/admin/jobs">Jobs</a> &middot; <a href="/admin">Admin home</a>
     </p>
@@ -340,6 +353,10 @@ for (const item of pendingReviews) {
       } from "../../lib/server/assertion-governance-history";
       import { governanceHistoryContextLabel, governanceHistoryTransitionLabel } from "../../lib/admin/assertion-governance-history-ui";
       import { canPublishSelection, parseReviewClusterId, reviewSelectionUrl, type ReviewSelectionMode } from "../../lib/admin/review-selection";
+      import {
+        describeExtractionError, describeExtractionPlan, describeExtractionRun, eligibilityLabel, governanceNote,
+        type StoryExtractionCommitted, type StoryExtractionPlan, type StoryExtractionRunResponse, type StoryExtractionView,
+      } from "../../lib/admin/story-extraction";
 
       function authHeaders(method: string = "GET"): Record<string, string> {
         // Only set Content-Type for requests with a body; adding it to GET
@@ -1281,12 +1298,70 @@ for (const item of pendingReviews) {
         if (!summary || !body) return;
         summary.textContent = `${plural(data.claimCount, "canonical claim")} · ${plural(data.admittedAssertionCount, "admitted assertion")} · ${plural(data.eligibleAttachmentCount, "eligible attachment")}`;
         if (data.claimCount === 0) {
-          const extractionHref = `/admin/extract-claims?returnTo=${encodeURIComponent('/admin/review')}&clusterId=${encodeURIComponent(String(data.clusterId))}`;
-          body.innerHTML = `<p class="meta">No canonical claims are currently mapped to this story. No extraction or mapping was started.</p><p style="margin:0.6rem 0 0;"><a class="btn btn-secondary" href="${escapeHTML(extractionHref)}" style="font-size:0.78rem;">Open deterministic claim extraction</a></p>`;
+          body.innerHTML = `<p class="meta">No canonical claims are currently mapped to this story.</p><div id="story-extraction" style="margin-top:0.6rem;"><p class="meta">Checking extraction eligibility…</p></div>`;
+          void loadStoryExtraction(data.clusterId);
           return;
         }
-        body.innerHTML = `${data.claimsTruncated ? `<p class="meta" style="margin:0 0 0.6rem;">Showing ${data.claims.length} of ${data.claimCount} canonical claims.</p>` : ""}${data.claims.map(claimMarkup).join("")}`;
+        const note = governanceNote(data.claimCount, data.admittedAssertionCount);
+        body.innerHTML = `${note ? `<p class="meta" data-governance-note style="margin:0 0 0.6rem;">${escapeHTML(note)}</p>` : ""}${data.claimsTruncated ? `<p class="meta" style="margin:0 0 0.6rem;">Showing ${data.claims.length} of ${data.claimCount} canonical claims.</p>` : ""}${data.claims.map(claimMarkup).join("")}`;
         bindAssertionGovernanceControls();
+      }
+
+      // EDITORIAL-05: story-targeted deterministic extraction. The plan is a
+      // bounded read; running it is a publisher action limited to this story.
+      async function loadStoryExtraction(clusterId: number): Promise<void> {
+        const token = evidenceRequestToken;
+        try {
+          const res = await adminFetch(`/api/admin/extract-cluster-claims?clusterId=${clusterId}`);
+          const data = await res.json().catch(() => ({})) as { plan?: StoryExtractionPlan; error?: string };
+          if (token !== evidenceRequestToken) return;
+          if (!res.ok || !data.plan) {
+            renderStoryExtraction(clusterId, null, { state: "failed", canRun: false, message: describeExtractionError(res.status, data.error) });
+            return;
+          }
+          renderStoryExtraction(clusterId, data.plan, describeExtractionPlan(data.plan, canGovernAssertions));
+        } catch (error: unknown) {
+          if (token !== evidenceRequestToken) return;
+          renderStoryExtraction(clusterId, null, { state: "failed", canRun: false, message: `Extraction eligibility could not be loaded. ${errorMessage(error, "Unknown error")}` });
+        }
+      }
+
+      function renderStoryExtraction(clusterId: number, plan: StoryExtractionPlan | null, view: StoryExtractionView): void {
+        const host = document.getElementById("story-extraction");
+        if (!host) return;
+        const ledgerHref = `/admin/extract-claims?returnTo=${encodeURIComponent('/admin/review')}&clusterId=${encodeURIComponent(String(clusterId))}`;
+        const members = plan && plan.members.length
+          ? `<ul class="meta" style="margin:0.4rem 0 0;padding-left:1.1rem;">${plan.members.map((member) => `<li>${escapeHTML(member.title)} <span>(${escapeHTML(member.ingestionStatus)}; ${escapeHTML(eligibilityLabel(member.eligibility))})</span></li>`).join("")}</ul>`
+          : "";
+        host.innerHTML = `<p class="meta" data-extraction-state="${escapeHTML(view.state)}" style="margin:0;${view.state === "failed" ? "color:var(--ev-disputed);" : ""}">${escapeHTML(view.message)}</p>${members}`
+          + `<p style="margin:0.6rem 0 0;display:flex;gap:0.5rem;flex-wrap:wrap;align-items:center;">`
+          + (view.canRun ? `<button type="button" class="btn btn-primary" data-run-story-extraction style="font-size:0.78rem;">Extract claims for this story</button>` : "")
+          + `<a class="meta" href="${escapeHTML(ledgerHref)}">Extraction run ledger</a></p>`;
+        host.querySelector<HTMLButtonElement>("[data-run-story-extraction]")?.addEventListener("click", () => void runStoryExtraction(clusterId));
+      }
+
+      async function runStoryExtraction(clusterId: number): Promise<void> {
+        const button = document.querySelector<HTMLButtonElement>("[data-run-story-extraction]");
+        if (button) { button.disabled = true; button.textContent = "Extracting…"; }
+        const token = evidenceRequestToken;
+        try {
+          const res = await adminFetch("/api/admin/extract-cluster-claims", { method: "POST", body: JSON.stringify({ clusterId }) });
+          const data = await res.json().catch(() => ({})) as Partial<StoryExtractionRunResponse> & { error?: string; committed?: StoryExtractionCommitted };
+          if (token !== evidenceRequestToken) return;
+          if (!res.ok || !data.plan) {
+            renderStoryExtraction(clusterId, null, { state: "failed", canRun: false, message: describeExtractionError(res.status, data.error, data.committed) });
+            return;
+          }
+          const view = describeExtractionRun(data as StoryExtractionRunResponse);
+          status(view.message, view.state === "failed");
+          // Proposed claims are now mapped to this story; reload shows them with
+          // their pending admission and governance controls.
+          if (view.state === "extracted") { await loadEditorialEvidence(clusterId); return; }
+          renderStoryExtraction(clusterId, data.plan, view);
+        } catch (error: unknown) {
+          if (token !== evidenceRequestToken) return;
+          renderStoryExtraction(clusterId, null, { state: "failed", canRun: false, message: `Extraction could not be completed. ${errorMessage(error, "Unknown error")}` });
+        }
       }
 
       function resetEditorialEvidenceState(hide = true): void {

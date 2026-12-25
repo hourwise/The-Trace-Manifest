@@ -1,4 +1,5 @@
 ﻿---
+import StoryImage from "../components/StoryImage.astro";
 import BaseLayout from "../layouts/BaseLayout.astro";
 import EvidenceBadge from "../components/EvidenceBadge.astro";
 import SocialSignalCard from "../components/SocialSignalCard.astro";
@@ -38,6 +39,16 @@ const topicFilters = [
   ...allTopicSlugs.map(s => ({ slug: s, label: topicLabel(s), href: `/feed?topic=${s}` })),
 ];
 
+const availableFeeds = [
+  { label: "Daily intelligence", url: "https://thetracemanifest.com/rss/daily.xml" },
+  { label: "Models", url: "https://thetracemanifest.com/rss/models.xml" },
+  { label: "Hardware", url: "https://thetracemanifest.com/rss/hardware.xml" },
+  { label: "Inference engines", url: "https://thetracemanifest.com/rss/engines.xml" },
+  { label: "AI security", url: "https://thetracemanifest.com/rss/security.xml" },
+  { label: "Research", url: "https://thetracemanifest.com/rss/research.xml" },
+  { label: "Corrections", url: "https://thetracemanifest.com/rss/corrections.xml" },
+];
+
 // ADR 0009: fetch approved social signals for public display
 let socialSignals: Array<{
   id: number; platform: string; canonical_url: string;
@@ -71,6 +82,20 @@ try {
         : "Chronological feed of AI developments with source classification and evidence ratings. "}
       <a href="/methodology">How ratings work &rarr;</a>
     </p>
+
+    <section aria-labelledby="rss-feed-preview" style="margin-bottom:2rem;">
+      <h2 id="rss-feed-preview" style="font-size:1.15rem;">RSS feeds</h2>
+      <p class="meta" style="margin-bottom:1rem;">Open a feed in your reader, or copy its XML address.</p>
+      <div style="display:grid;gap:0.65rem;">
+        {availableFeeds.map(feed => (
+          <div style="display:grid;grid-template-columns:minmax(10rem, 0.7fr) minmax(0, 2fr) auto;gap:0.75rem;align-items:center;padding:0.75rem 0.85rem;border:1px solid var(--border);border-radius:var(--radius);">
+            <a href={feed.url}>{feed.label}</a>
+            <code style="overflow-wrap:anywhere;">{feed.url}</code>
+            <button type="button" class="btn btn-ghost" data-copy-url={feed.url} aria-label={`Copy ${feed.label} XML URL`}>Copy XML URL</button>
+          </div>
+        ))}
+      </div>
+    </section>
 
     <!-- Filter bar -->
     <div style="display:flex;gap:0.5rem;flex-wrap:wrap;margin-bottom:2rem;" role="group" aria-label="Filter by topic">
@@ -149,7 +174,11 @@ try {
     {stories.length > 0 && (
       <div style="display:flex;flex-direction:column;gap:1rem;">
         {stories.map(story => (
-          <article class="card">
+          <article class="card feed-story">
+            {story.headlineImageUrl && (
+              <div class="feed-story-image"><StoryImage src={story.headlineImageUrl} pageUrl={story.canonicalUrl} variant="thumb" credit /></div>
+            )}
+            <div class="feed-story-text">
             <div style="display:flex;justify-content:space-between;align-items:flex-start;flex-wrap:wrap;gap:0.5rem;">
               <span class="meta">{story.topic ? topicLabel(story.topic) : "Uncategorised"}</span>
               <EvidenceBadge status={story.evidenceStatus} size="sm" />
@@ -165,6 +194,7 @@ try {
               {story.sourceCount} source{story.sourceCount !== 1 ? "s" : ""}
               {story.publishedAt && <> &middot; {new Date(story.publishedAt).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })}</>}
             </p>
+            </div>
           </article>
         ))}
       </div>
@@ -200,3 +230,27 @@ try {
     </>)}
   </div>
 </BaseLayout>
+
+<script>
+  document.querySelectorAll<HTMLButtonElement>("[data-copy-url]").forEach((button) => {
+    button.addEventListener("click", async () => {
+      const url = button.dataset.copyUrl;
+      if (!url) return;
+      try {
+        await navigator.clipboard.writeText(url);
+        button.textContent = "Copied!";
+        setTimeout(() => { button.textContent = "Copy XML URL"; }, 1800);
+      } catch {
+        button.textContent = "Select URL";
+      }
+    });
+  });
+</script>
+
+<style>
+  .feed-story { display: flex; gap: 1rem; align-items: flex-start; }
+  .feed-story-image { flex: 0 0 9rem; }
+  .feed-story-text { flex: 1; min-width: 0; }
+  @media (max-width: 640px) { .feed-story { flex-direction: column; } .feed-story-image { flex: none; width: 100%; } }
+  .feed-story-image:has([data-trace-story-image][hidden]) { display: none; }
+</style>
